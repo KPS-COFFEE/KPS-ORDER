@@ -13,6 +13,7 @@ function setup(){
   const names=['productSales','driverFuel','employeeActivity','staffCatalog','ownerDashboard','interventionInbox','employeeTickets','recovery','tracking','timing','fleet','accounting','support','printers','dashboard','orders','customers','tasks','shifts','custody','chat','reports','drivers','admin','maintenance','restricted'];
   for(const name of names)context[name]=async()=>{nodes['#content'].innerHTML=name;};
   vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf('  function employeeAccessScope('), source.indexOf('  // Keep the current work DOM')),context);
   vm.runInContext(source.slice(source.indexOf('  let activePageLoad=null'),source.indexOf('  function filterForm()')),context);
   context.centralOperations={request:async(path)=>{if(path==='/api/session')return {user:state.user};return context.response;}};context.scopedApi=()=>{};
   vm.runInContext(source.slice(source.indexOf('  async function api('),source.indexOf('  async function scopedApi(')),context);

@@ -191,3 +191,112 @@ def test_non_session_reads_skip_only_presentation_drain_metadata(monkeypatch):
     user = auth._find_session(conn, request())
     assert user['central_workday_drain'] == [{'id': 'synthetic-group'}]
     drain.assert_called_once()
+
+
+def test_work_session_poll_reuses_only_this_requests_storefront_lookup(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import http_security, morning_manager_context
+
+    conn = configured(monkeypatch)
+    csrf = 'synthetic-csrf'
+    original_user = conn.user
+    monkeypatch.setattr(conn, 'user', lambda: {**original_user(), 'csrf_hash': auth.token_hash(csrf)})
+    monkeypatch.setenv('ENBISHAN_ISOLATED_ENABLED', 'true')
+    checkouts = []
+
+    @contextmanager
+    def transaction(*, pipeline=False):
+        checkouts.append(pipeline)
+        yield conn
+
+    monkeypatch.setattr(auth.db, 'tx', transaction)
+    app = FastAPI()
+    app.include_router(auth.router)
+    app.add_middleware(http_security.SecurityMiddleware)
+    with TestClient(app, base_url='https://kps.test') as client:
+        client.headers['X-KPS-Context'] = 'work'
+        client.cookies.set(auth.COOKIE, 's' * 60)
+        client.cookies.set(auth.CSRF_COOKIE, csrf)
+        first = client.get('/api/session')
+        assert first.status_code == 200
+        assert first.json()['user']['branch_ids'] == ['kps-branch']
+        assert first.headers['cache-control'] == 'no-store'
+        assert first.headers['server-timing'].startswith('session;dur=')
+        assert conn.listing_count() == 1
+        assert checkouts == [True]
+
+        conn.grants['kps'] = []
+        assert client.get('/api/session').json()['user']['branch_ids'] == []
+        assert conn.listing_count() == 2
+
+        # Morning context remains an independent in-transaction duty check.
+        scope = Mock(side_effect=HTTPException(403, 'Duty ended'))
+        monkeypatch.setattr(morning_manager_context, 'apply', scope)
+        denied = client.get('/api/session', headers={'X-Delivery-Period': 'morning'})
+        assert denied.status_code == 403
+        scope.assert_called_once()
+        assert scope.call_args.kwargs == {'session': True}
+        assert conn.listing_count() == 3
+
+        conn.session_live = False
+        revoked = client.get('/api/session', headers={'X-Work-Check': '45e7da19-22c3-4d52-8d40-790da35103fc'})
+        assert revoked.json()['user'] is None
+        assert 'set-cookie' not in revoked.headers
+        entry = client.get('/api/session')
+        assert entry.json()['user'] is None
+        assert 'set-cookie' in entry.headers
+        assert conn.listing_count() == 3
+
+
+@pytest.mark.parametrize('check,expected', [
+    ('45e7da19-22c3-4d52-8d40-790da35103fc', '45e7da19-22c3-4d52-8d40-790da35103fc'),
+    ('not-a-check-id', '-'), ('45e7da19-22c3-1d52-8d40-790da35103fc', '-')
+])
+def test_slow_session_diagnostics_are_bounded_and_exclude_credentials(caplog, check, expected):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.http_security import SecurityMiddleware
+
+    app = FastAPI()
+    app.add_middleware(SecurityMiddleware)
+
+    @app.get('/api/session')
+    def delayed(request: Request):
+        # Shift only this request's start time without sleeping or changing the clock.
+        request.state.request_started -= 5
+        return {}
+
+    with TestClient(app) as client:
+        headers = {'X-KPS-Context': 'work', 'X-Work-Check': check, 'Cookie': 'private=synthetic-cookie'}
+        r = client.get('/api/session', headers=headers)
+        assert int(r.headers['server-timing'].removeprefix('session;dur=')) >= 5000
+        client.get('/api/session', headers=headers)
+
+    events = [row.message for row in caplog.records if row.message.startswith('session_check ')]
+    assert len(events) == 1
+    assert f"trace={r.headers['x-request-id']} check={expected} status=200" in events[0]
+    assert 'synthetic-cookie' not in events[0]
+    if check != expected:
+        assert check not in events[0]
+
+
+def test_work_heartbeat_never_renews_a_customer_cookie_in_a_legacy_jar(monkeypatch):
+    from app import morning_manager_context
+    conn = Mock()
+
+    @contextmanager
+    def transaction():
+        yield conn
+
+    monkeypatch.setattr(auth.db, 'tx', transaction)
+    guest = {'id': 'guest', 'role': 'customer', 'identity_kind': 'guest'}
+    monkeypatch.setattr(auth, '_find_session', lambda *_: guest)
+    monkeypatch.setattr(morning_manager_context, 'apply', lambda c, u, req, session: u)
+    incoming = request()
+    incoming.scope['headers'].extend([(b'x-kps-context', b'work'),
+                                      (b'x-work-check', b'45e7da19-22c3-4d52-8d40-790da35103fc')])
+    response = Response()
+    assert auth.session(incoming, response) == {'user': None, 'csrf_token': None}
+    assert 'set-cookie' not in response.headers
+    conn.execute.assert_not_called()

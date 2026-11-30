@@ -27,6 +27,7 @@
   function create({api,getUser,getScope,getLang,isActive,onOrder,onAccessDenied,canNavigate = () => false,onNavigate,productOnly = false}) {
     let host = null, scope = null, data = null, dataKey = '', sequence = 0;
     let controller = null, searchTimer = null, requestPromise = null, lastFetch = 0;
+    let paused = false;
     let filters = null, options = {brands:[],cities:[],branches:[],drivers:[]};
     let productSearch = '', productState = 'sold', productSort = 'quantity';
     let language = '', dateDraft = false, loading = false, error = '', stale = false;
@@ -65,11 +66,22 @@
     const presetName = preset => ({today:tr('اليوم التشغيلي الحالي','Current operational day'),yesterday:tr('اليوم التشغيلي السابق','Previous operational day'),last7:tr('آخر 7 أيام تشغيلية','Last 7 operational days'),month:tr('هذا الشهر','This month'),custom:tr('فترة مخصصة','Custom period')})[preset] || '';
     const optionHTML = (rows,selected,placeholder,label = row => row.name) => `${placeholder === null ? '' : `<option value="">${escape(placeholder)}</option>`}${rows.map(row => `<option value="${escape(row.id)}"${String(row.id) === String(selected) ? ' selected' : ''}>${escape(label(row))}</option>`).join('')}`;
 
-    function pause() {
+    function cancelRead() {
       sequence++;
       controller?.abort(); controller = null;
       clearTimeout(searchTimer); searchTimer = null;
       requestPromise = null; setBusy(false);
+    }
+
+    function pause() {
+      paused = true;
+      cancelRead();
+    }
+
+    function resume() {
+      if (!paused || !active() || scope !== getScope()) return false;
+      paused = false;
+      return refresh({force:true});
     }
 
     function reset() {
@@ -298,7 +310,7 @@
         else { filters.start = ''; filters.end = ''; }
       }
       clearTimeout(searchTimer); syncControls();
-      if (filters.period === 'custom' && (!filters.start || !filters.end)) { pause(); renderLoading(); showNotice(tr('اختر الفترة ثم اضغط تطبيق الفترة.','Choose dates and select Apply period.')); return; }
+      if (filters.period === 'custom' && (!filters.start || !filters.end)) { cancelRead(); renderLoading(); showNotice(tr('اختر الفترة ثم اضغط تطبيق الفترة.','Choose dates and select Apply period.')); return; }
       void refresh({force:true});
     }
 
@@ -314,7 +326,7 @@
       }
       if (event.target.id !== 'owner-search') return;
       filters.search = event.target.value.trim(); filters.offset = 0;
-      pause(); renderLoading(); showNotice(tr('جاري البحث في جميع النتائج…','Searching all results…'));
+      cancelRead(); renderLoading(); showNotice(tr('جاري البحث في جميع النتائج…','Searching all results…'));
       searchTimer = setTimeout(() => { searchTimer = null; void refresh({force:true}); },350);
     }
 
@@ -359,11 +371,11 @@
     }
 
     async function refresh({force = false} = {}) {
-      if (!active()) return false;
-      if (scope !== getScope()) { reset(); scope = getScope(); filters = initialFilters(); shell(); }
+      if (paused || !active()) return false;
+      if (scope !== getScope()) return mount(host);
       if (!force && (loading || dateDraft || Date.now() - lastFetch < 30000)) return requestPromise || false;
       if (filters.period === 'custom' && (!filters.start || !filters.end)) return false;
-      pause();
+      cancelRead();
       const requestSequence = ++sequence, requestScope = scope, requestedKey = key();
       const abort = controller = new AbortController();
       const keepData = !!data && dataKey === requestedKey;
@@ -423,13 +435,14 @@
       if (!permitted()) { reset(); return false; }
       const changed = scope !== getScope();
       if (changed) reset();
+      paused = false;
       const newHost = host !== nextHost; host = nextHost; scope = getScope();
       if (!filters) filters = initialFilters();
       if (changed || newHost || language !== getLang() || !$('#owner-filters')) shell();
       return refresh({force:true});
     }
 
-    return {mount,refresh,pause,reset};
+    return {mount,refresh,pause,resume,reset};
   }
 
   window.KPSOwnerDashboard = Object.freeze({create,workspaceCards});

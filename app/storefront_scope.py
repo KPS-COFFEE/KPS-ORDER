@@ -24,6 +24,11 @@ def verify_work_override(request):
     # Called in the thread pool before storefront binding, never in the event loop.
     with db.tx(pipeline=True) as c:
         principal=auth._find_session(c,request)
+    if (principal and principal['role'] != 'customer'
+            and request.method == 'GET' and request.url.path == '/api/session'):
+        # Only the read-only session handler consumes this exact request's
+        # live result. No subsequent request or protected operation shares it.
+        request.state.verified_work_session = principal
     return principal['brand_id'] if principal and principal['role']!='customer' else None
 
 

@@ -7,12 +7,12 @@ const apiSource=source.slice(source.indexOf('  const centralOperations='),source
 function setup({recorded=false}={}){
   const calls=[],pending=[],storage=new Map();let sequence=0;
   const state={user:{id:'SYNTHETIC-driver',brand_id:'kps',role:'driver',branch_ids:['b1'],effective_permissions:['tasks_view']},csrf:'synthetic-csrf',requestKeys:new Map()};
-  const ctx={state,activePageLoad:null,window:{},morningMode:false,operationsBrand:null,TextEncoder,
+  const ctx={state,employeeSessionEpoch:1,permissionRefreshGeneration:1,activePageLoad:null,window:{},morningMode:false,operationsBrand:null,TextEncoder,
     pageLoadScope:()=>JSON.stringify([state.user?.id,state.user?.branch_ids,state.user?.effective_permissions]),
     crypto:{subtle:webcrypto.subtle,randomUUID:()=>`SYNTHETIC-replay-${++sequence}`},
     sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
     tr:(_ar,en)=>en,apiError:()=>'',location:{},
-    fetch:(path,options)=>{calls.push({path,options});if(path.startsWith('/api/operations/replay-status?'))return Promise.resolve({ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>({recorded})});return new Promise((resolve,reject)=>{pending.push({resolve:data=>resolve({ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>data}),reject});});}};
+    fetch:(path,options)=>{calls.push({path,options});if(path.startsWith('/api/operations/replay-status?'))return Promise.resolve({ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>({recorded})});return new Promise((resolve,reject)=>{pending.push({resolve:(data,status=200)=>resolve({ok:status<400,status,headers:{get:()=> 'application/json'},json:async()=>data}),reject});});}};
   vm.createContext(ctx);vm.runInContext(apiSource,ctx);
   return {ctx,state,calls,pending,storage};
 }
@@ -44,6 +44,16 @@ test('brands and replacement sessions never share requests',async()=>{
   assert.equal(t.calls.length,2);t.state.csrf='replacement-session';
   const three=t.ctx.api('/api/tasks',{brand:'kps'});assert.equal(t.calls.length,3);
   t.pending.forEach(p=>p.resolve({tasks:[]}));await Promise.all([one,two,three]);
+});
+for(const change of ['login','resume'])test(`stale 401 after ${change} cannot trigger sign-out in transport`,async()=>{
+  const t=setup();
+  let signouts=0;t.ctx.showLogin=()=>{signouts++;};
+  const pending=t.ctx.api('/api/session',{accessGeneration:1,signal:{}});
+  if(change==='login')t.ctx.employeeSessionEpoch++;
+  else t.ctx.permissionRefreshGeneration++;
+  t.pending[0].resolve({},401);
+  await assert.rejects(pending,e=>e.code===(change==='login'?'WORK_SESSION_CHANGED':'PAGE_REFRESH_SUPERSEDED'));
+  assert.equal(signouts,0);
 });
 test('page-owned cancellation never cancels an independent read',async()=>{
   const t=setup(),one=t.ctx.api('/api/tasks',{signal:{synthetic:'one'}}),two=t.ctx.api('/api/tasks');

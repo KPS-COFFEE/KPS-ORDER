@@ -100,7 +100,7 @@ def test_structured_print_saved_finances_references_and_escaping():
     assert '&lt;script&gt;' in page and '&lt;img src=x&gt;' in page and 'PAY-&lt;script&gt;' in page
     assert '<script>alert(1)' not in page and '<script>bad()' not in page and '<img src=x' not in page
     assert '<pre' not in page and '_halalas' not in page
-    assert 'data-print-report' in page and '<script src="/report.js" defer></script>' in page and 'onclick=' not in page
+    assert 'data-print-report' in page and '<script src="/report.js?v=20261201-session" defer></script>' in page and 'onclick=' not in page
 
 @pytest.fixture
 def ops(client, request):

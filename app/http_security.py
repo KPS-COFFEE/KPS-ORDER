@@ -62,6 +62,7 @@ async def _bounded_request(receive):
 class SecurityMiddleware:
     def __init__(self, app):
         self.app = app
+        self.next_session_timing_log = 0.0
 
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http':
@@ -81,6 +82,14 @@ class SecurityMiddleware:
                 status = message['status']
                 headers = MutableHeaders(scope=message)
                 headers['X-Request-ID'] = trace
+                if method == 'GET' and path == '/api/session':
+                    now = time.monotonic()
+                    elapsed_ms = round((now - request.state.request_started) * 1000)
+                    headers['Server-Timing'] = f'session;dur={elapsed_ms}'
+                    if (elapsed_ms >= 4000 or status == 429 or status >= 500) and now >= self.next_session_timing_log:
+                        self.next_session_timing_log = now + 30
+                        LOGGER.warning('session_check trace=%s check=%s status=%d elapsed_ms=%d',
+                                       trace, auth.work_check_id(request) or '-', status, elapsed_ms)
                 headers['X-Content-Type-Options'] = 'nosniff'
                 headers['Referrer-Policy'] = 'no-referrer' if path in {'/delivery-track', '/work-access'} else 'same-origin'
                 headers['X-Frame-Options'] = 'DENY'

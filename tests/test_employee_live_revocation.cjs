@@ -12,10 +12,10 @@ assert.ok(start>0&&end>start);
 const monitor=source.slice(start,end);
 
 function setup({role='driver',api}={}) {
-  const attrs=new Map(),events=new Map(),intervals=[];
+  const attrs=new Map(),events=new Map(),timers=new Map();
   const calls=[],ownerDashboardCalls=[],productSalesCalls=[];
-  const ownerDashboardController={pause(){ownerDashboardCalls.push('pause');},reset(){ownerDashboardCalls.push('reset');}};
-  const productSalesController={pause(){productSalesCalls.push('pause');},reset(){productSalesCalls.push('reset');}};
+  const ownerDashboardController={pause(){ownerDashboardCalls.push('pause');},reset(){ownerDashboardCalls.push('reset');},refresh(){ownerDashboardCalls.push('refresh');}};
+  const productSalesController={pause(){productSalesCalls.push('pause');},reset(){productSalesCalls.push('reset');},refresh(){productSalesCalls.push('refresh');}};
   const previous={id:'employee-a',role,effective_permissions:['orders_view']};
   const state={user:previous,csrf:'initial',staff:['private'],orders:['private'],shifts:['private'],conversations:['private'],requestKeys:new Map([['pending','private']]),chatHistory:new Map()};
   // The monitor now renders a non-private recovery dialog and makes work inert.
@@ -36,23 +36,27 @@ function setup({role='driver',api}={}) {
   const dialog={closed:false,close(){this.closed=true}};
   const root={hasAttribute:name=>attrs.has(name),setAttribute:(name,value)=>attrs.set(name,value),removeAttribute:name=>attrs.delete(name)};
   const document={hidden:false,documentElement:root,createElement:tag=>new Node(tag),body:new Node('body'),querySelectorAll:()=>[dialog],addEventListener:(name,cb)=>events.set(name,cb)};
-  const context={state,document,ownerDashboardController,productSalesController,trialMode:false,AbortController,
-    window:{addEventListener:(name,cb)=>events.set(name,cb)},
+  let timerId=0,now=1000000;
+  const notice=new Node('p');notice.hidden=true;nodes.set('#work-connection-notice',notice);
+  const context={state,document,ownerDashboardController,productSalesController,trialMode:false,AbortController,Date:class extends Date {static now(){return now;}},performance:{now:()=>now},
+    window:{navigator:{onLine:true},addEventListener:(name,cb)=>events.set(name,cb)},
     $:(selector,parent)=>selector==='button'?parent.children[0].children.find(node=>node.tag==='button'):nodes.get(selector),
     api:async(...args)=>{calls.push(args);return api?api(...args):{user:{...previous},csrf_token:'fresh'}},
-    setTimeout:()=>1,clearTimeout:()=>{},setInterval:(cb,ms)=>intervals.push({cb,ms}),
-    showLogin:()=>{state.user=null;state.csrf='';calls.push(['showLogin'])},
+    setTimeout:(cb,ms)=>{timers.set(++timerId,{cb,ms});return timerId;},clearTimeout:id=>timers.delete(id),
+    showLogin:()=>{context.endEmployeeAccess();state.user=null;state.csrf='';calls.push(['showLogin'])},
     closeModal:()=>calls.push(['closeModal']),renderBrandSwitch(){},navigation(){},loadPage:async()=>true,hideUnavailableActions(){},
     setStatus:(message,error)=>calls.push(['status',message,error]),tr:(_ar,en)=>en};
   vm.createContext(context);vm.runInContext(monitor,context);
-  return {context,state,attrs,dialog,modal,calls,events,intervals,ownerDashboardCalls,productSalesCalls};
+  context.beginEmployeeAccess();
+  return {context,state,attrs,dialog,modal,calls,events,timers,notice,ownerDashboardCalls,productSalesCalls,elapse:ms=>{now+=ms;}};
 }
 
-for(const role of ['driver','owner']) {
+for(const role of ['driver','owner','delivery_manager','admin']) {
   test(`idle ${role} poll erases work and closes every dialog after access ends`,async()=>{
     const t=setup({role,api:async()=>({user:null,csrf_token:null})});
-    assert.equal(t.intervals[0].ms,2000);
-    await t.intervals[0].cb();
+    const poll=[...t.timers.values()].find(t=>t.ms>=5000 && t.ms<=6000);
+    assert(poll,'scheduled idle access verification');t.elapse(poll.ms);poll.cb();
+    await new Promise(resolve=>setImmediate(resolve));
     assert.equal(t.state.user,null);
     for(const key of ['orders','shifts','conversations'])assert.equal(t.state[key].length,0);
     assert.equal(t.state.staff,null);
@@ -70,16 +74,16 @@ test('a forbidden access check also clears existing work rather than preserving 
   assert.equal(t.modal.children.length,0);
 });
 
-test('offline work stays masked until a successful live access response',async()=>{
+test('a short offline period preserves a verified workspace until reconnection',async()=>{
   let online=false;
   const t=setup({api:async()=>{if(!online)throw Error('Network unavailable');return {user:{...t.state.user},csrf_token:'fresh'}}});
-  t.events.get('offline')();
+  t.context.window.navigator.onLine=false;t.events.get('offline')();
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(t.attrs.has('data-work-access-pending'),true);
+  assert.equal(t.attrs.has('data-work-access-pending'),false);assert.equal(t.notice.hidden,false);
   assert.ok(t.state.user);
-  assert(t.ownerDashboardCalls.includes('pause'),'Owner reads must pause while work is masked');
+  assert(!t.ownerDashboardCalls.includes('pause'),'A short outage must not pause the active workspace');
   assert(!t.ownerDashboardCalls.includes('reset'),'A transient connection failure must retain recoverable owner state');
-  online=true;
+  online=true;t.context.window.navigator.onLine=true;
   t.events.get('online')();
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(t.attrs.has('data-work-access-pending'),false);
@@ -208,7 +212,7 @@ test('the actual login transition scrubs already-open dialogs even when a backgr
   const state={user:{id:'revoked'},requestKeys:new Map([['pending','private']]),chatHistory:new Map([['chat','private']]),csrf:'private'};
   const attrs=new Map([['data-work-access-pending','']]);
   const ownerDashboardCalls=[],productSalesCalls=[];const ownerDashboardController={reset(){ownerDashboardCalls.push('reset');}};const productSalesController={reset(){productSalesCalls.push('reset');}};
-  const context={state,ownerDashboardController,productSalesController,$:node,employeeScopeRefreshRequired:false,setEmployeeAccessPending:pending=>{assert.equal(pending,false);attrs.delete('data-work-access-pending');node('#app-shell').inert=false;},trackingController:null,driverLocation:{reset(){}},setStatus(){},tr:(_ar,en)=>en,
+  const context={state,ownerDashboardController,productSalesController,$:node,endEmployeeAccess(){attrs.delete('data-work-access-pending');},employeeScopeRefreshRequired:false,setEmployeeAccessPending:pending=>{assert.equal(pending,false);attrs.delete('data-work-access-pending');node('#app-shell').inert=false;},trackingController:null,driverLocation:{reset(){}},setStatus(){},tr:(_ar,en)=>en,
     document:{querySelectorAll:()=>dialogs,documentElement:{removeAttribute:name=>attrs.delete(name)},body:{classList:{remove(){}}}}};
   vm.createContext(context);vm.runInContext(loginSource,context);context.showLogin();
   assert.deepEqual(ownerDashboardCalls,['reset'],'The actual logout transition must erase owner dashboard state');
@@ -228,7 +232,7 @@ test('the actual login transition scrubs already-open dialogs even when a backgr
 test('ordinary focus checks do not blank the visible interface while checking',async()=>{
   let resolve;
   const t=setup({api:()=>new Promise(r=>{resolve=r})});
-  t.events.get('focus')();
+  t.elapse(7000);t.events.get('focus')();
   assert.equal(t.attrs.has('data-work-access-pending'),false);
   assert.equal(t.calls.length,1);
   assert.deepEqual(t.ownerDashboardCalls,[],'Ordinary focus must not interrupt a confirmed owner view');
@@ -253,11 +257,11 @@ test('focus cannot unmask a suspended page before server verification',async()=>
   assert.equal(t.dialog.closed,true);
 });
 
-test('network failure on focus still masks private work',async()=>{
+test('a network failure during ordinary focus leaves recently verified work usable',async()=>{
   const t=setup({api:async()=>{throw Error('Network down')}});
-  t.events.get('focus')();
+  t.elapse(7000);t.events.get('focus')();
   await new Promise(r=>setImmediate(r));
-  assert.equal(t.attrs.has('data-work-access-pending'),true);
+  assert.equal(t.attrs.has('data-work-access-pending'),false);assert.equal(t.notice.hidden,false);
 });
 
 test('a response begun before hiding cannot unmask a later resume',async()=>{
@@ -296,7 +300,7 @@ test('an offline recovery waits for connectivity without repeatedly queueing ses
   t.events.get('offline')();
   await t.context.refreshEmployeeAccess();
   assert.equal(t.calls.length,0);
-  assert.equal(t.attrs.has('data-work-access-pending'),true);
+  assert.equal(t.attrs.has('data-work-access-pending'),false);assert.equal(t.notice.hidden,false);
   t.context.window.navigator.onLine=true;t.events.get('online')();
   await new Promise(r=>setImmediate(r));
   assert.equal(t.calls.length,1);

@@ -180,6 +180,16 @@ def context_cookie_names(context):
     return ('kps_'+context+'_session','kps_'+context+'_csrf')
 
 
+def work_check_id(request):
+    if request.headers.get('x-kps-context') != 'work':
+        return None
+    values = request.headers.getlist('x-work-check')
+    if len(values) == 1 and re.fullmatch(
+            r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', values[0]):
+        return values[0]
+    return None
+
+
 def _find_session(conn, request: Request):
     context=session_context(request) if context_cookies_enabled(conn) else None
     cookie_name,csrf_name=context_cookie_names(context) if context else (COOKIE,CSRF_COOKIE)
@@ -362,11 +372,24 @@ def establish_session(conn, user: dict, response: Response, *, request: Request 
 @router.get('/session')
 def session(request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
-    with db.tx() as conn:
-        user = _find_session(conn, request)
-        if user:
-            from .morning_manager_context import apply as delivery_context
-            user = delivery_context(conn, user, request, session=True)
+    from .morning_manager_context import HEADER as period_header, apply as delivery_context
+    user = request.scope.get('state', {}).pop('verified_work_session', None)
+    if user is not None:
+        # The preflight looked up this credential before storefront binding.
+        # Reapply the final binding before presenting its projected identity.
+        from .storefront_scope import require_brand
+        require_brand(user['brand_id'])
+    if user is None or period_header in request.headers:
+        with db.tx() as conn:
+            if user is None:
+                user = _find_session(conn, request)
+            if user:
+                user = delivery_context(conn, user, request, session=True)
+    # Delayed reads can finish after a different account signs in. A work
+    # heartbeat may report revocation but never overwrite newer cookies or
+    # renew a customer credential inherited from a legacy single-cookie jar.
+    if (not user or user['role'] == 'customer') and work_check_id(request):
+        return {'user': None, 'csrf_token': None}
     if not user:
         context=session_context(request) if context_cookies_enabled() else None
         if context:

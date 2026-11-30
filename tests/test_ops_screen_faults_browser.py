@@ -38,7 +38,7 @@ def run_acceptance(root=ROOT):
         if os.getenv('TEST_CHROMIUM_EXECUTABLE'):launch['executable_path']=os.environ['TEST_CHROMIUM_EXECUTABLE']
         browser=p.chromium.launch(**launch)
         for width in [390,1440]:
-            user['role']='owner';user['effective_permissions']=[]
+            user['role']='owner';user['effective_permissions']=[];user['branch_ids']=['qa-branch']
             context=browser.new_context(viewport={'width':width,'height':900})
             page=context.new_page();page.set_default_timeout(5000)
             control={'session':'ok','orders':'ok','held':[],'calls':0}
@@ -63,7 +63,7 @@ def run_acceptance(root=ROOT):
                     if control['orders']=='500':return route.fulfill(status=500,json={'detail':{'message':'Synthetic fault'}})
                     if control['orders']=='hold':control['held'].append(route);return
                     body={'orders':[],'next_offset':None}
-                elif path=='/api/branches':body={'branches':[{'id':'qa-branch','brand_id':'kps','branch_no':1,'name':'Synthetic','city':'Synthetic'}]}
+                elif path=='/api/branches':body={'branches':[{'id':user['branch_ids'][0],'brand_id':'kps','branch_no':1,'name':'Synthetic','city':'Synthetic'}]}
                 elif path=='/api/operations/people':body={'users':[]}
                 elif path=='/api/shifts/current':body={'shifts':[]}
                 elif path=='/api/order-interventions/pending-cancellations':body={'requests':[]}
@@ -85,11 +85,13 @@ def run_acceptance(root=ROOT):
             expect(page.locator('#status')).to_contain_text('البيانات السابقة باقية')
             control['orders']='ok';page.evaluate('()=>qa.loadPage(true)')
             assert page.locator('input[name=start]').input_value()=='2026-10-01'
+            # Establish server-confirmed access before injecting transient failures.
+            page.evaluate('()=>qa.refreshEmployeeAccess()')
             for fault in ['network','500','delay']:
                 control['session']=fault
                 if fault=='delay':
                     page.evaluate('()=>{window.sessionCheck=qa.refreshEmployeeAccess()}')
-                    expect(page.locator('#work-access-recovery')).to_be_visible(timeout=7000)
+                    expect(page.locator('#work-connection-notice')).to_be_visible(timeout=7000)
                     page.evaluate('()=>window.sessionCheck')
                     
                     for pending in control['held']:
@@ -97,8 +99,9 @@ def run_acceptance(root=ROOT):
                         except Exception:pass
                     control['held'].clear()
                 else:page.evaluate('()=>qa.refreshEmployeeAccess()')
-                expect(page.locator('#work-access-recovery')).to_be_visible()
-                expect(page.locator('#app-shell')).to_have_css('visibility','hidden')
+                expect(page.locator('#work-connection-notice')).to_be_visible()
+                expect(page.locator('#work-access-recovery')).not_to_be_visible()
+                expect(page.locator('#app-shell')).to_have_css('visibility','visible')
                 assert page.locator('input[name=start]').input_value()=='2026-10-01'
                 control['session']='ok';page.evaluate('()=>qa.refreshEmployeeAccess()')
                 expect(page.locator('#app-shell')).to_have_css('visibility','visible')
@@ -125,9 +128,11 @@ def run_acceptance(root=ROOT):
             page.evaluate("user=>{qa.state.user=user;qa.state.page='tasks'}",user)
             assert page.evaluate('()=>qa.loadPage()') is True
             expect(page.locator('.driver-home-summary')).to_be_visible()
+            page.evaluate('()=>qa.refreshEmployeeAccess()')
             driver_content=page.locator('#content').inner_html()
             control['session']='network';page.evaluate('()=>qa.refreshEmployeeAccess()')
-            expect(page.locator('#work-access-recovery')).to_be_visible()
+            expect(page.locator('#work-connection-notice')).to_be_visible()
+            expect(page.locator('#work-access-recovery')).not_to_be_visible()
             assert page.locator('#content').inner_html()==driver_content
             control['session']='ok';page.evaluate('()=>qa.refreshEmployeeAccess()')
             expect(page.locator('#app-shell')).to_have_css('visibility','visible')
@@ -142,6 +147,23 @@ def run_acceptance(root=ROOT):
             assert page.locator('#dispatch-filters input[name=search]').input_value()=='synthetic-filter'
             control['orders']='ok';page.evaluate('()=>qa.pollDispatchWorkspace()')
             assert page.locator('#dispatch-filters input[name=search]').input_value()=='synthetic-filter'
+            # A branch transfer and permission removal invalidate a previously open draft.
+            page.evaluate('''()=>{qa.state.filters.branch_id='qa-branch';
+                qa.state.drivers=[{id:'old-private-driver'}];
+                qa.state.operationPeople={users:[{id:'old-private-person'}]};
+                document.querySelector('#modal-body').innerHTML='<input value="old scope draft">';
+                document.querySelector('#modal').showModal();}''')
+            user['branch_ids']=['new-branch']
+            user['effective_permissions'].remove('drivers_view')
+            page.evaluate('()=>qa.refreshEmployeeAccess()')
+            expect(page.locator('#modal')).not_to_be_visible()
+            expect(page.locator('#modal-body')).to_be_empty()
+            assert page.evaluate('()=>qa.state.user.branch_ids')==['new-branch']
+            assert page.evaluate('()=>qa.state.filters.branch_id')!='qa-branch'
+            assert page.evaluate("()=>!qa.state.drivers.some(row=>row.id==='old-private-driver')")
+            assert page.evaluate("()=>!qa.state.operationPeople?.users?.some(row=>row.id==='old-private-person')")
+            assert page.locator('#navigation [data-page=drivers]').count()==0
+            expect(page.locator('#work-access-recovery')).not_to_be_visible()
             # Actual server denial is terminal; no cached success may keep work visible.
             control['session']='revoked';page.evaluate('()=>qa.refreshEmployeeAccess()')
             assert page.evaluate('()=>qa.state.user') is None

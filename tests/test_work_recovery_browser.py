@@ -49,9 +49,10 @@ def test_lost_committed_cash_response_preserves_form_blocks_edits_and_replays_on
             assert [r['amount_halalas'] for r in events]==([] if recovery=='reload-unrecorded' else [12345])
         # Real offline/resume leaves the actual draft and checkboxes intact.
         work.set_offline(True)
-        expect(page.locator('html')).to_have_attribute('data-work-access-pending','')
+        expect(page.locator('#work-connection-notice')).to_be_visible()
+        expect(form).to_be_visible()
         work.set_offline(False)
-        expect(page.locator('html')).not_to_have_attribute('data-work-access-pending','')
+        expect(page.locator('#work-connection-notice')).not_to_be_visible()
         assert form.locator('[name=amount]').input_value()=='123.45'
         assert form.locator('[name=confirmed]').is_checked()
         page.unroute('**'+path,lose_reply)
