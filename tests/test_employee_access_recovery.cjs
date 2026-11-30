@@ -208,3 +208,21 @@ test('central branch grants distinguish access changes from map labels and set o
   assert.equal(compare({branch_ids:['one','two'],branches:[{id:'one',city:'new'}]}),key);
   assert.notEqual(compare({branch_ids:['one']}),key);
 });
+
+test('a sustained six-second link completes its retry without extending the 30-second display deadline',async()=>{
+  const h=harness(), draft=h.shell.children[0];
+  const first=h.hooks.check();await h.advance(5000);await first;
+  assert(h.requests[0].options.signal.aborted);
+  await h.advance(2500);assert.equal(h.requests.length,2);
+  await h.advance(6000);assert.equal(h.requests[1].options.signal.aborted,false);
+  h.success();await flush();
+  assert.equal(h.shell.inert,false);assert.equal(h.notice.hidden,true);
+  assert.equal(h.shell.children[0],draft);
+  await h.advance(6000);assert.equal(h.requests.length,3);
+  await h.advance(6000);assert.equal(h.requests[2].options.signal.aborted,false);
+  h.success();await flush();
+  assert.equal(h.notice.hidden,true);assert.equal(h.shell.inert,false);
+  h.context.window.navigator.onLine=false;h.events.offline();
+  await h.advance(30000);
+  assert.equal(h.shell.inert,true);
+});

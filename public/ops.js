@@ -2866,6 +2866,7 @@ if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<
   let employeeSessionEpoch=0;
   let permissionTimer,accessDeadlineTimer,activeAccessController;
   let verifiedWallTime=0,verifiedMonotonicTime=0,accessFailures=0,lastCheckStarted=-Infinity;
+  let slowSessionLink=false;
   const accessWindowMs=30000;
   function accessAge(){
     if(!verifiedWallTime)return Infinity;
@@ -2888,7 +2889,7 @@ if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<
     if(!state.user||trialMode)return;
     const remaining=accessWindowMs-accessAge();
     if(remaining<=0){connectionNotice(false);setEmployeeAccessPending(true);return;}
-    accessDeadlineTimer=setTimeout(expireEmployeeAccess,remaining);
+    accessDeadlineTimer=setTimeout(expireEmployeeAccess,Math.ceil(remaining));
   }
   function confirmEmployeeAccess(wall,monotonic){
     verifiedWallTime=wall;verifiedMonotonicTime=monotonic;
@@ -2898,7 +2899,7 @@ if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<
     ++employeeSessionEpoch;++permissionRefreshGeneration;
     clearTimeout(permissionTimer);clearTimeout(accessDeadlineTimer);
     activeAccessController?.abort();verifiedWallTime=0;verifiedMonotonicTime=0;
-    accessFailures=0;lastCheckStarted=-Infinity;employeeScopeRefreshRequired=false;connectionNotice(false);
+    accessFailures=0;slowSessionLink=false;lastCheckStarted=-Infinity;employeeScopeRefreshRequired=false;connectionNotice(false);
   }
   function beginEmployeeAccess(){
     endEmployeeAccess();
@@ -2962,7 +2963,9 @@ if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<
     lastCheckStarted=monotonic;
     const controller=new AbortController();activeAccessController=controller;
     const workCheckId=globalThis.crypto?.randomUUID?.();
-    const timeout=setTimeout(()=>controller.abort(),5000);
+    // A slow but working link can repeatedly miss the normal deadline. Give
+    // retries time to finish; the independent display deadline still applies.
+    const timeout=setTimeout(()=>controller.abort(),accessFailures||slowSessionLink?8000:5000);
     try{
       const d=await api('/api/session',{signal:controller.signal,accessGeneration:generation,workCheckId});
       if(state.user?.id!==previous.id||generation!==permissionRefreshGeneration||document.hidden)return;
@@ -2975,6 +2978,7 @@ if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<
       if(Math.max(Date.now()-started,performance.now()-monotonic)>=accessWindowMs){setEmployeeAccessPending(true);return;}
       const changed=employeeAccessScope(previous)!==employeeAccessScope(d.user);
       state.user=d.user;state.csrf=d.csrf_token;
+      slowSessionLink=performance.now()-monotonic>=4500;
       confirmEmployeeAccess(started,monotonic);
       if(!changed&&!employeeScopeRefreshRequired){restoreVerifiedWork();return;}
       employeeScopeRefreshRequired=true;
