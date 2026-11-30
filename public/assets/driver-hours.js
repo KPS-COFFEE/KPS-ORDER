@@ -60,11 +60,12 @@
   for(const id of ['hours-other','hours-day-note'])$('#'+id).textContent='';
   for(const kind of ['xlsx','pdf']){const a=$('#hours-'+kind);a.hidden=true;a.removeAttribute('href');}
  }
+ let accessExpiry;
  function revokeAccess(){
   if(destroyed)return;
   destroyed=true;requestVersion++;accessGeneration++;
   requestController?.abort();accessController?.abort();requestController=accessController=null;
-  clearInterval(timer);clearInterval(accessTimer);
+  clearInterval(timer);clearInterval(accessTimer);clearTimeout(accessExpiry);
   clearReport();accessUserId=accessFingerprint=null;
   document.body.replaceChildren();
   location.replace('/ops');
@@ -72,7 +73,7 @@
  async function checkAccess(){
   if(destroyed||document.visibilityState!=='visible'||!navigator.onLine)return false;
   if(accessPromise)return accessPromise;
-  const generation=++accessGeneration,controller=new AbortController();accessController=controller;
+  const started=Date.now(),generation=++accessGeneration,controller=new AbortController();accessController=controller;
   const timeout=setTimeout(()=>controller.abort(),5000);
   accessPromise=(async()=>{
    try{
@@ -83,7 +84,7 @@
     const session=await response.json();
     if(destroyed||generation!==accessGeneration||controller.signal.aborted)return false;
     const user=session.user;
-    if(!user||!session.csrf_token||session.reauthentication_required||user.role==='customer'||
+    if(!user||user.active===false||!session.csrf_token||session.reauthentication_required||user.role==='customer'||
        (user.role!=='owner'&&!user.effective_permissions?.includes('driver_hours_reports'))||
        (accessUserId&&accessUserId!==user.id)){revokeAccess();return false;}
     const nextFingerprint=JSON.stringify([user.id,user.role,user.brand_id,user.branch_ids,user.effective_permissions,user.central_operations]);
@@ -92,6 +93,9 @@
      options(form.elements.driver_id,[]);options(form.elements.branch_id,[]);
      void load(true);
     }
+    const remaining=8000-(Date.now()-started);
+    if(remaining<=0){maskWork();return false;}
+    clearTimeout(accessExpiry);accessExpiry=setTimeout(maskWork,remaining);
     accessUserId=user.id;accessFingerprint=nextFingerprint;
     document.documentElement.removeAttribute('data-hours-access-pending');
     return true;
@@ -106,7 +110,7 @@
   return accessPromise;
  }
  function pauseAccessChecks(){
-  maskWork();accessGeneration++;accessController?.abort();accessController=null;accessPromise=null;
+  maskWork();clearTimeout(accessExpiry);accessGeneration++;accessController?.abort();accessController=null;accessPromise=null;
   requestVersion++;requestController?.abort();requestController=null;
  }
  async function resumeAccessChecks(){
@@ -131,10 +135,10 @@
  form.elements.date.value=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  form.addEventListener('submit',e=>{e.preventDefault();initialDate=false;load();});form.addEventListener('change',()=>{initialDate=false;load();});$('#hours-language').addEventListener('click',()=>{lang=lang==='ar'?'en':'ar';localStorage.setItem('kps-hours-language',lang);translate();load();});translate();maskWork();
  const timer=setInterval(()=>load(true),60000);
- const accessTimer=setInterval(()=>{void checkAccess();},2000);
+ const accessTimer=setInterval(()=>{void checkAccess();},5000);
  void checkAccess().then(allowed=>{if(allowed)void load(true);});
- document.addEventListener('visibilitychange',resumeAccessChecks);window.addEventListener('online',resumeAccessChecks);window.addEventListener('offline',pauseAccessChecks);window.addEventListener('focus',resumeAccessChecks);
- window.addEventListener('pagehide',()=>{destroyed=true;pauseAccessChecks();clearInterval(timer);clearInterval(accessTimer);document.removeEventListener('visibilitychange',resumeAccessChecks);window.removeEventListener('online',resumeAccessChecks);window.removeEventListener('offline',pauseAccessChecks);window.removeEventListener('focus',resumeAccessChecks);});
+ document.addEventListener('visibilitychange',resumeAccessChecks);window.addEventListener('online',resumeAccessChecks);window.addEventListener('offline',pauseAccessChecks);
+ window.addEventListener('pagehide',()=>{destroyed=true;pauseAccessChecks();clearInterval(timer);clearInterval(accessTimer);document.removeEventListener('visibilitychange',resumeAccessChecks);window.removeEventListener('online',resumeAccessChecks);window.removeEventListener('offline',pauseAccessChecks);});
  window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 })();
 

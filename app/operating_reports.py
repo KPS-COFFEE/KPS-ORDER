@@ -601,7 +601,7 @@ def make_html(report):
         body += '<p>لا توجد ضيافة أو تعويضات أو حالات مسجلة.</p>'
     body += '<section class="accounting '+('approved' if report['accounting']['approved'] else '')+'"><h2>متابعة المراجعة المحاسبية</h2><progress max="100" value="'+str(report['accounting']['percent'])+'"></progress>'+''.join('<p>'+e(line)+'</p>' for line in accounting_lines(report))+'</section>'
     body += '<p class="note">تقرير تشغيلي. قيم الضيافة والتعويضات مرجعية ولا تخصم مرة أخرى من التحصيل. لا يشمل تأكيد إيداع البنك إلا وفق سجل المحاسبة.</p>'
-    return '<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+e(report['filename'][:-4])+'</title><link rel="stylesheet" href="/assets/operating-reports.css?v=20261108-compact-delivery"><script src="/report.js" defer></script><main><nav class="screen-only"><button data-print-report>طباعة</button></nav>'+body+'</main></html>'
+    return '<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+e(report['filename'][:-4])+'</title><link rel="stylesheet" href="/assets/operating-reports.css?v=20261108-compact-delivery"><script src="/report.js?v=20261201-session" defer></script><main><nav class="screen-only"><button data-print-report>طباعة</button></nav>'+body+'</main></html>'
 
 
 def make_pdf(report, paper='A3', *, compact=False):

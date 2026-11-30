@@ -360,7 +360,7 @@
   async function scopedApi(path,options={}){
     // A page-owned abort must not cancel another screen's independent request.
     if(options.signal)return transportApi(path,options);
-    const signature=JSON.stringify([state.user?.id,state.csrf,state.user?.brand_id,state.user?.role,state.user?.branch_ids,state.user?.effective_permissions,state.user?.central_operations,state.user?.delivery_context,
+    const signature=JSON.stringify([state.user?.id,state.csrf,state.user?.brand_id,state.user?.role,state.user?.branch_ids,state.user?.effective_permissions,state.user?.operations_brands,state.user?.central_operations,state.user?.delivery_context,
       options.brand||operationsBrand||'',morningMode,options.method||'GET',path,options.key||'',options.body||null]);
     let pending=activeWorkRequests.get(signature);
     if(!pending){
@@ -374,7 +374,9 @@
   }
   async function transportApi(path, options = {}) {
     const requestActor=state.user?.id;
+    const sessionEpoch=employeeSessionEpoch;
     const method = options.method || 'GET'; const headers = { Accept: 'application/json', 'X-KPS-Context':'work' }; const mutation = method !== 'GET';
+    if(options.workCheckId&&path==='/api/session')headers['X-Work-Check']=options.workCheckId;
     if (morningMode && path !== '/api/auth/logout') headers['X-Delivery-Period'] = 'morning';
     const requestBrand=options.brand||(!state.user?.central_operations?operationsBrand:null);
     if(requestBrand)headers['X-Operations-Brand']=requestBrand;
@@ -457,9 +459,10 @@
       if(response.status>=500||[408,425,429].includes(response.status))markUnconfirmed();
       else if(attemptSlot&&!attempt?.uncertain)sessionStorage.removeItem(attemptSlot);
     }
-    if(requestActor&&state.user?.id!==requestActor){const error=new Error(tr('تغيرت جلسة العمل.','Work session changed.'));error.code='WORK_SESSION_CHANGED';throw error;}
+    if(sessionEpoch!==employeeSessionEpoch||(requestActor&&state.user?.id!==requestActor)){const error=new Error(tr('تغيرت جلسة العمل.','Work session changed.'));error.code='WORK_SESSION_CHANGED';throw error;}
+    if(options.accessGeneration!==undefined&&options.accessGeneration!==permissionRefreshGeneration){const error=new Error('Session check superseded');error.code='PAGE_REFRESH_SUPERSEDED';throw error;}
     if (!response.ok && morningMode && response.status===403 && ['MORNING_MANAGER_SCOPE','MORNING_MANAGER_REVOKED','MORNING_MANAGER_DUTY','MORNING_MANAGER_BRANCH'].includes(data?.detail?.code)) location.replace('/ops');
-    if (!response.ok) { if (response.status === 401 && !path.includes('/login') && !(path==='/api/identity/step-up'&&data?.detail?.code==='INVALID_CREDENTIALS')) showLogin(); const failure = new Error(apiError(data, response.status)); failure.status = response.status; failure.code = data?.detail?.code || data?.error?.code || data?.code; throw failure; }
+    if (!response.ok) { if (response.status === 401 && options.accessGeneration===undefined && !path.includes('/login') && !(path==='/api/identity/step-up'&&data?.detail?.code==='INVALID_CREDENTIALS')) showLogin(); const failure = new Error(apiError(data, response.status)); failure.status = response.status; failure.code = data?.detail?.code || data?.error?.code || data?.code; throw failure; }
     if (mutation) {
       if (storageKey) {
         try { sessionStorage.removeItem(storageKey);if(attemptSlot)sessionStorage.removeItem(attemptSlot); }
@@ -508,7 +511,7 @@
   function applyLanguage() {
     document.documentElement.lang = state.lang; document.documentElement.dir = state.lang === 'en' ? 'ltr' : 'rtl'; $('#language').textContent = tr('English', 'العربية'); $('#ops-label').textContent = tr('التشغيل', 'Operations'); $('#logout').textContent = tr('خروج', 'Sign out'); $('#login-title').textContent = tr('دخول الموظفين', 'Staff sign in'); $('#login-note').textContent = tr('حساب الموظف يحدد نطاق الوصول. الدخول المخصص للعملاء من المتجر.', 'Your staff account determines your access scope. Customers sign in through the store.'); $('#login-email-label').textContent = tr('اسم الدخول', 'Username'); $('#login-password-label').textContent = tr('كلمة المرور', 'Password'); $('#login-submit').textContent = tr('دخول آمن', 'Secure sign in');$('#staff-phone-label').textContent=tr('رقم الجوال المسجل','Registered mobile number');$('#staff-code-request-submit').textContent=tr('إرسال كود الدخول','Send sign-in code');$('#staff-code-label').textContent=tr('كود الدخول من 6 أرقام','6-digit sign-in code');$('#staff-code-verify-submit').textContent=tr('تحقق ودخول','Verify and sign in');$('#staff-code-change-phone').textContent=tr('تغيير الرقم','Change number');$('#staff-activation-name-label').textContent=tr('الاسم الكامل — عند تفعيل الدعوة','Full name — for invitation activation');applyStaffChannelLabels();$('#legacy-login-label').textContent=tr('الدخول الحالي بكلمة المرور','Existing password sign-in');
   }
-  function showLogin() { try{for(const key of Object.keys(sessionStorage)){if(key.startsWith('kps_ops_attempt_v1:'+state.user?.id+':')){const saved=JSON.parse(sessionStorage.getItem(key));delete saved.body;sessionStorage.setItem(key,JSON.stringify(saved));}}}catch{}ownerDashboardController?.reset();productSalesController?.reset();for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();$('#modal-body').replaceChildren();setEmployeeAccessPending(false);state.staff=null;state.orders=[];state.shifts=[];state.conversations=[];state.requestKeys.clear();trackingController?.destroy();trackingController=null;document.body.classList.remove('tracking-tv');driverLocation.reset(); document.body.classList.remove('delivery-room');state.fleetView=null;state.timingView=null;state.pendingPage=null;state.maintenanceFilters={};state.maintenanceOffset=0;state.maintenanceOptions=null;state.branches=[];state.branchBrand=null;state.config=null;state.selectedConversation=null;state.chatHistory.clear();$('#content').innerHTML='';$('.skip').href='#login-shell';state.user = null; state.csrf = ''; state.staffChallenge=null;$('#staff-code-verify-form').hidden=true;$('#staff-code-verify-form').reset(); $('#app-shell').hidden = true; $('#login-shell').hidden = false; $('#logout').hidden = true; $('#session-label').textContent = ''; setStatus(tr('الدخول بحساب موظف مخوّل.', 'Sign in with an authorized staff account.')); }
+  function showLogin() { endEmployeeAccess();try{for(const key of Object.keys(sessionStorage)){if(key.startsWith('kps_ops_attempt_v1:'+state.user?.id+':')){const saved=JSON.parse(sessionStorage.getItem(key));delete saved.body;sessionStorage.setItem(key,JSON.stringify(saved));}}}catch{}ownerDashboardController?.reset();productSalesController?.reset();for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();$('#modal-body').replaceChildren();setEmployeeAccessPending(false);state.staff=null;state.drivers=[];state.operationPeople=null;state.accountingViews={};state.employeeActivityViews={};state.orders=[];state.shifts=[];state.conversations=[];state.requestKeys.clear();trackingController?.destroy();trackingController=null;document.body.classList.remove('tracking-tv');driverLocation.reset(); document.body.classList.remove('delivery-room');state.fleetView=null;state.timingView=null;state.pendingPage=null;state.maintenanceFilters={};state.maintenanceOffset=0;state.maintenanceOptions=null;state.branches=[];state.branchBrand=null;state.config=null;state.selectedConversation=null;state.chatHistory.clear();$('#content').innerHTML='';$('.skip').href='#login-shell';state.user = null; state.csrf = ''; state.staffChallenge=null;$('#staff-code-verify-form').hidden=true;$('#staff-code-verify-form').reset(); $('#app-shell').hidden = true; $('#login-shell').hidden = false; $('#logout').hidden = true; $('#session-label').textContent = ''; setStatus(tr('الدخول بحساب موظف مخوّل.', 'Sign in with an authorized staff account.')); }
   async function driverBrandDedication(){
     try{const data=await api('/api/multibrand/pool');
       modal(tr('تخصيص سائق لبراند','Dedicate driver to a brand'),`<form><label>${esc(tr('السائق','Driver'))}<select name="driver_id" required>${data.drivers.map(d=>`<option value="${esc(d.id)}">${esc(d.display_name)}</option>`).join('')}</select></label><label>${esc(tr('البراند','Brand'))}<select name="brand_id" required>${data.brands.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select></label><label>${esc(tr('البداية — توقيت الرياض','Start — Riyadh time'))}<input name="starts_at" type="datetime-local" required></label><label>${esc(tr('النهاية — توقيت الرياض','End — Riyadh time'))}<input name="ends_at" type="datetime-local" required></label>${textarea(tr('سبب التخصيص','Reason'),'reason','',true)}${notice(tr('اختر فترة اليوم أو الوردية. يمنع التخصيص الإسناد للبراند الآخر خلالها؛ يجب إكمال المهام الأخرى أولًا.','Choose a day or shift period. Dedication blocks other-brand assignments during it; finish other tasks first.'))}${formEnd(tr('حفظ التخصيص','Save dedication'))}</form>`,async fd=>{const body=Object.fromEntries(fd);body.starts_at=body.starts_at+':00+03:00';body.ends_at=body.ends_at+':00+03:00';await mutation('/api/multibrand/dedications',body);});
@@ -530,7 +533,7 @@
     api('/api/multibrand/inbox').then(data=>{if(!label.isConnected)return;const summary=document.createElement('p');summary.textContent=data.brands.map(b=>b.brand_name+': '+num(b.orders.length)).join(' · ');label.append(summary);}).catch(()=>{});
 
   }
-  function showApp() { if(state.user.role==='fleet_employee'){location.replace('/ops/fleet-missions');return;} window.KPSPreparationRouting?.init({api,mutation,state,modal,notify:setStatus,refresh:loadPage,can,closeModal});if(trialMode){$('.skip').href='#main';$('#app-shell').hidden=false;$('#login-shell').hidden=true;$('#logout').hidden=false;state.page='morning-trial';void loadMorningTrial();return;} void driverLocation.refresh(); $('.skip').href='#main';if(state.user.brand_id!=='kps')$('.brand img').hidden=true;$('.brand').href=`/?brand_id=${encodeURIComponent(state.user.brand_id)}`;api(`/api/catalog?brand_id=${encodeURIComponent(state.user.brand_id)}`).then(d=>{if(!state.user||d.brand?.id!==state.user.brand_id)return;if(state.user.central_operations){$('.brand img').hidden=true;$('.brand').href='/ops';$('.brand>span').innerHTML=`${esc(tr('مركز التشغيل','Operations center'))} <small id="ops-label">${esc(tr('الفروع المخولة','Authorized branches'))}</small>`;return;}window.KPSAppearance?.apply(d.brand.theme,d.brand.id);$('.brand').setAttribute('aria-label',d.brand.name);$('.brand>span').innerHTML=`${esc(d.brand.name)} <small id="ops-label">${esc(tr('التشغيل','Operations'))}</small>`;if(safeHref(d.brand.logo_url)){$('.brand img').src=d.brand.logo_url;$('.brand img').alt=d.brand.name;$('.brand img').hidden=false;}}).catch(()=>{});$('#app-shell').hidden = false; $('#login-shell').hidden = true; $('#logout').hidden = false; $('#session-label').textContent = `${state.user.display_name || state.user.username || ''} · ${(state.user.job_title || roleName(state.user.role))}${state.user.delivery_context?tr(' · صباحي حفر الباطن — فرع 2',' · Hafar morning — Branch 2'):''}`; $('#scope-note').textContent = tr('البيانات والإجراءات المعروضة ضمن نطاق حسابك فقط.', 'All data and actions are limited to your account scope.'); if(state.user.role==='owner')state.page='ownerDashboard';if(state.user.role==='delivery_manager')state.page=state.user.delivery_context?'orders':can('dashboard_view')?'dashboard':'shifts';if (state.user.role === 'driver') state.page = 'tasks';if(state.user.role==='admin')state.page=accountingNotificationsOnly()?'accounting':can('orders_view')?'orders':can('orders_cancel_after_print')?'interventionInbox':canConfigure()?'admin':can('vehicle_maintenance_manage')?'maintenance':can('branch_printers_manage')?'printers':can('accounting_reports')||can('accounting_cases_followup')?'accounting':'restricted';if(state.user.role==='admin'&&can('orders_view'))state.filters={period:'all',sort:'newest'}; navigation(); loadPage().then(openManagerNotification);refreshOperationalAlerts();renderBrandSwitch(); }
+  function showApp() { beginEmployeeAccess();if(state.user.role==='fleet_employee'){location.replace('/ops/fleet-missions');return;} window.KPSPreparationRouting?.init({api,mutation,state,modal,notify:setStatus,refresh:loadPage,can,closeModal});if(trialMode){$('.skip').href='#main';$('#app-shell').hidden=false;$('#login-shell').hidden=true;$('#logout').hidden=false;state.page='morning-trial';void loadMorningTrial();return;} void driverLocation.refresh(); $('.skip').href='#main';if(state.user.brand_id!=='kps')$('.brand img').hidden=true;$('.brand').href=`/?brand_id=${encodeURIComponent(state.user.brand_id)}`;api(`/api/catalog?brand_id=${encodeURIComponent(state.user.brand_id)}`).then(d=>{if(!state.user||d.brand?.id!==state.user.brand_id)return;if(state.user.central_operations){$('.brand img').hidden=true;$('.brand').href='/ops';$('.brand>span').innerHTML=`${esc(tr('مركز التشغيل','Operations center'))} <small id="ops-label">${esc(tr('الفروع المخولة','Authorized branches'))}</small>`;return;}window.KPSAppearance?.apply(d.brand.theme,d.brand.id);$('.brand').setAttribute('aria-label',d.brand.name);$('.brand>span').innerHTML=`${esc(d.brand.name)} <small id="ops-label">${esc(tr('التشغيل','Operations'))}</small>`;if(safeHref(d.brand.logo_url)){$('.brand img').src=d.brand.logo_url;$('.brand img').alt=d.brand.name;$('.brand img').hidden=false;}}).catch(()=>{});$('#app-shell').hidden = false; $('#login-shell').hidden = true; $('#logout').hidden = false; $('#session-label').textContent = `${state.user.display_name || state.user.username || ''} · ${(state.user.job_title || roleName(state.user.role))}${state.user.delivery_context?tr(' · صباحي حفر الباطن — فرع 2',' · Hafar morning — Branch 2'):''}`; $('#scope-note').textContent = tr('البيانات والإجراءات المعروضة ضمن نطاق حسابك فقط.', 'All data and actions are limited to your account scope.'); if(state.user.role==='owner')state.page='ownerDashboard';if(state.user.role==='delivery_manager')state.page=state.user.delivery_context?'orders':can('dashboard_view')?'dashboard':'shifts';if (state.user.role === 'driver') state.page = 'tasks';if(state.user.role==='admin')state.page=accountingNotificationsOnly()?'accounting':can('orders_view')?'orders':can('orders_cancel_after_print')?'interventionInbox':canConfigure()?'admin':can('vehicle_maintenance_manage')?'maintenance':can('branch_printers_manage')?'printers':can('accounting_reports')||can('accounting_cases_followup')?'accounting':'restricted';if(state.user.role==='admin'&&can('orders_view'))state.filters={period:'all',sort:'newest'}; navigation(); loadPage().then(openManagerNotification);refreshOperationalAlerts();renderBrandSwitch(); }
   function navigation() { const focusedPage=document.activeElement?.dataset?.page;let pages = state.user.role === 'admin' ? [...(canConfigure()?['admin']:[]),...(can('vehicle_maintenance_manage')?['fleet','maintenance']:[]),...(can('branch_printers_manage')?['printers']:[]),...(can('accounting_reports')||can('accounting_review')||can('accounting_cases_followup')?['accounting']:[]),...(!canConfigure()&&!can('vehicle_maintenance_manage')&&!can('branch_printers_manage')&&!can('accounting_reports')&&!can('accounting_cases_followup')?['restricted']:[])] : state.user.role === 'driver' ? ['tasks','maintenance','shifts','custody','reports'] : [...(state.user.role==='owner'?['ownerDashboard','employeeActivity']:[]),'dashboard','orders','customers',...(['owner','delivery_manager'].includes(state.user.role)?['timing','tracking','recovery']:[]),...(state.user.role==='owner'?['fleet','maintenance']:[]),...(isManager()?['tasks']:[]),...(['owner','delivery_manager'].includes(state.user.role)?['drivers','printers','support','accounting']:[]), ...(state.user.role==='delivery_staff'?['shifts']:isManager()?['shifts','custody']:[]), ...(state.user.role==='branch_manager'?['custody']:[]), 'chat','reports', ...(isAdmin() ? ['admin'] : [])]; if(state.user.role==='admin'&&can('orders_view')){pages=pages.filter(p=>p!=='restricted');pages.unshift('orders');}if(can('chat_view')&&!pages.includes('chat')){pages=pages.filter(p=>p!=='restricted');pages.push('chat');}if(can('branch_printers_manage')&&!pages.includes('printers'))pages.push('printers');if(state.user.role==='admin'&&can('shifts_view')){pages=pages.filter(p=>p!=='restricted');pages.push('shifts');}if(['owner','delivery_manager','admin'].includes(state.user.role)&&(can('orders_cancel_after_print')||state.user.role==='delivery_manager'&&can('orders_view'))){pages=pages.filter(p=>p!=='restricted');pages.push('interventionInbox');}if(['owner','delivery_manager','admin'].includes(state.user.role)&&['branch_availability','products_manage','accounting_reports'].some(can))pages.push('catalog');if(state.user.role!=='customer')pages.push('employeeTickets');if(can('accounting_reports')&&state.user.role!=='driver')pages.splice(Math.max(0,pages.indexOf('accounting')+1),0,'driverStatements');if(state.user.role==='admin'&&can('accounting_review')&&!pages.includes('accounting'))pages.push('accounting');if(canPage('productSales'))pages.push('productSales');if(canPage('driverFuel'))pages.push('driverFuel');pages=[...new Set(pages)].filter(canPage);if(!pages.length)pages=['restricted'];if(!pages.includes(state.page))state.page=pages[0]; const labels = {productSales:tr('مبيعات المنتجات','Product sales'),driverFuel:tr('البنزين والمسافات حسب السائق','Driver fuel and mileage'),employeeActivity:tr('تقارير دخول الموظفين','Employee sign-in reports'),driverStatements:tr('كشف السواقين','Driver statements'),catalog:tr('الأصناف حسب الفرع','Branch catalog'),ownerDashboard:tr('لوحة الملاك','Owner dashboard'),interventionInbox:tr('طلبات المعالجة','Processing requests'),employeeTickets:tr('تذاكر الموظفين','Employee tickets'),recovery:tr('معالجة الطلبات المتعثرة','Order intervention desk'),tracking:tr('الخريطة وتتبع الطلبات','Map & order tracking'),customers:tr('سجل العملاء','Customer records'),timing:tr('متابعة أوقات الطلبات','Order timing monitor'),fleet:tr('إدارة السيارات','Vehicle management'),accounting:tr('المحاسبة والمتابعة','Accounting & follow-up'),support:tr('تذاكر المتابعة','Support tickets'),printers:tr("إدارة الطابعات","Printer management"),maintenance:tr('أعطال المركبات والصيانة','Vehicle faults & maintenance'),restricted:tr('صلاحيات الحساب','Account access'), dashboard: tr('نظرة التشغيل', 'Overview'), orders: state.user.role==='admin'?tr('الطلبات والفواتير','Orders & invoices'):tr('الطلبات', 'Orders'), tasks: state.user.role==='driver'?tr('مهامي','My tasks'):tr('مهام التوصيل','Delivery tasks'), shifts: tr('الشفتات والتقفيلات', 'Shifts & closures'), custody: tr('استلام وتسليم النقد', 'Cash handovers'), chat: tr('المحادثات', 'Conversations'), reports: tr('التقارير', 'Reports'), drivers:tr('السائقون','Drivers'), admin: tr('الإدارة والإعدادات', 'Administration') }; $('#navigation').innerHTML = pages.map(p => `<button type="button" data-page="${p}" class="${state.page === p ? 'active' : ''}" ${state.page === p ? 'aria-current="page"' : ''}>${esc(labels[p])}</button>`).join('');if(['owner','delivery_manager'].includes(state.user.role)&&can('reports_view')&&!state.user.delivery_context)$('#navigation').insertAdjacentHTML('beforeend',`<a class="button quiet" href="/campaign-report?operations_brand=${encodeURIComponent(state.user.brand_id)}">${esc(tr('الطلبات والعروض','Online orders and offers'))}</a>`);if(can('complimentary_approve')&&state.user.role!=='owner')$('#navigation').insertAdjacentHTML('beforeend',`<button data-action="complimentary-authorize">${esc(tr('أوامر الضيافة والتعويض والاستكمال','Courtesy and completion authorizations'))}</button>`);if(can('driver_support_approve'))$('#navigation').insertAdjacentHTML('beforeend',driverSupportButton());if(can('driver_duty_manage'))$('#navigation').insertAdjacentHTML('beforeend',`<button class="quiet" data-action="driver-duty-settings">${esc(tr('ساعات دوام السائقين','Driver duty hours'))}</button>`);if(can('driver_hours_reports'))$('#navigation').insertAdjacentHTML('beforeend',`<a class="button quiet" href="/driver-hours">${esc(tr('ساعات عمل السائقين','Driver work hours'))}</a>`);if(can('branch_availability'))$('#navigation').insertAdjacentHTML('beforeend',`<button data-action="branch-availability">${esc(tr('توفر الأصناف بالفرع','Branch item availability'))}</button>`);if(can('staff_catalog_view'))$('#navigation').insertAdjacentHTML('beforeend',`<button data-action="permission-catalog">${esc(tr('كتالوج الصلاحيات','Permission catalog'))}</button>`);if(state.user.role==='delivery_manager')$('#navigation').insertAdjacentHTML('beforeend',`<a class="button quiet" href="${state.user.delivery_context?'/ops':'/ops?delivery_period=morning'}">${esc(state.user.delivery_context?tr('العودة للصلاحيات المعتادة','Return to normal access'):tr('مناوبة الصباح — فرع 2','Morning duty — Branch 2'))}</a>`);if(state.user.fleet_missions_role)$('#navigation').insertAdjacentHTML('beforeend','<a class="button quiet" href="/ops/fleet-missions">حركة السيارات والتقرير الصباحي</a>');groupReviewNavigation();if(typeof window!=='undefined')window.KPSOperationsNavigation?.mount({side:$('.side'),nav:$('#navigation'),label:tr('القائمة','Menu'),enabled:['owner','admin','delivery_manager'].includes(state.user.role)&&!state.user.delivery_context});if(focusedPage&&pages.includes(focusedPage))$(`[data-page="${focusedPage}"]`,$('#navigation'))?.focus({preventScroll:true}); }
   function heading(title, subtitle, action = '') { if(can('accounting_review')&&['accounting','driverStatements','custody','shifts'].includes(state.page))action+=`<button class="quiet" data-action="cash-bags">${esc(tr('أكياس السائقين والجرد','Driver cash bags'))}</button>`; const markup = `<div><h1>${esc(title)}</h1><p class="muted">${esc(subtitle)}</p></div>${action}`;if($('#page-heading').dataset.rendered!==markup){$('#page-heading').innerHTML=markup;$('#page-heading').dataset.rendered=markup;}
     if((can('complimentary_approve')||state.user?.role==='delivery_manager'&&can('orders_create_customer'))&&action.includes('customer-order')&&!$('#complimentary-order')){
@@ -594,7 +597,7 @@
     const node=event.target,root=$('#content');
     if(node?.nodeType===1&&root.contains(node)){const index=[...root.querySelectorAll('*')].indexOf(node);let saved=view.scroll.find(item=>item.index===index);if(!saved){saved={id:node.id,index};view.scroll.push(saved);}saved.top=node.scrollTop;saved.left=node.scrollLeft;}
   },true);
-  function pageLoadScope(){return JSON.stringify([state.user?.id,state.user?.brand_id,state.user?.role,state.user?.branch_ids,state.user?.effective_permissions,state.user?.central_operations,state.user?.delivery_context]);}
+  function pageLoadScope(){return employeeAccessScope(state.user);}
   function pageReadApi(load=null){return (path,options={})=>api(path,{...options,pageReadLoad:load});}
   function assertPageLoad(load,afterRender=false){
     if((!afterRender&&lastPageLoad!==load)||state.page!==load.page||pageLoadScope()!==load.scope||(state.pendingPage&&state.pendingPage!==load.page)||(load.silent&&!afterRender&&(pageEditVersion!==load.edit||$('#modal').open||state.busy.size))){
@@ -2860,19 +2863,76 @@ if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<
   let permissionRefreshBusy=false;
   let permissionRefreshGeneration=0;
   let employeeScopeRefreshRequired=false;
-  function employeeAccessScope(user){return JSON.stringify([user?.id,user?.brand_id,user?.role,user?.branch_ids,user?.effective_permissions,user?.central_operations,user?.delivery_context]);}
+  let employeeSessionEpoch=0;
+  let permissionTimer,accessDeadlineTimer,activeAccessController;
+  let verifiedWallTime=0,verifiedMonotonicTime=0,accessFailures=0,lastCheckStarted=-Infinity;
+  let slowSessionLink=false;
+  const accessWindowMs=30000;
+  function accessAge(){
+    if(!verifiedWallTime)return Infinity;
+    return Math.max(Date.now()-verifiedWallTime,performance.now()-verifiedMonotonicTime);
+  }
+  function connectionNotice(visible){
+    const notice=$('#work-connection-notice');
+    if(!notice)return;
+    if(visible)notice.textContent=tr('الاتصال متعثر. يمكنك متابعة الإدخال أثناء إعادة التحقق.','Connection interrupted. You can continue editing while access is rechecked.');
+    notice.hidden=!visible;
+  }
+  function scheduleAccessCheck(delay){
+    clearTimeout(permissionTimer);
+    if(!trialMode&&state.user&&!document.hidden&&window.navigator?.onLine!==false){
+      permissionTimer=setTimeout(refreshEmployeeAccess,delay);
+    }
+  }
+  function expireEmployeeAccess(){
+    clearTimeout(accessDeadlineTimer);
+    if(!state.user||trialMode)return;
+    const remaining=accessWindowMs-accessAge();
+    if(remaining<=0){connectionNotice(false);setEmployeeAccessPending(true);return;}
+    accessDeadlineTimer=setTimeout(expireEmployeeAccess,Math.ceil(remaining));
+  }
+  function confirmEmployeeAccess(wall,monotonic){
+    verifiedWallTime=wall;verifiedMonotonicTime=monotonic;
+    accessFailures=0;connectionNotice(false);expireEmployeeAccess();
+  }
+  function endEmployeeAccess(){
+    ++employeeSessionEpoch;++permissionRefreshGeneration;
+    clearTimeout(permissionTimer);clearTimeout(accessDeadlineTimer);
+    activeAccessController?.abort();verifiedWallTime=0;verifiedMonotonicTime=0;
+    accessFailures=0;slowSessionLink=false;lastCheckStarted=-Infinity;employeeScopeRefreshRequired=false;connectionNotice(false);
+  }
+  function beginEmployeeAccess(){
+    endEmployeeAccess();
+    if(trialMode)return;
+    confirmEmployeeAccess(Date.now(),performance.now());
+    scheduleAccessCheck(5000+Math.random()*1000);
+  }
+  function employeeAccessScope(user){
+    const sorted=values=>Array.isArray(values)?[...values].sort():values;
+    const central=user?.central_operations,delivery=user?.delivery_context;
+    // Labels, map coordinates and row order are presentation data. Compare the
+    // granted brand and branch IDs before discarding an employee's open draft.
+    const grants=central?.brands?.map(brand=>[brand.id,sorted(brand.branch_ids)])
+      .sort((a,b)=>a[0].localeCompare(b[0]));
+    return JSON.stringify([user?.id,user?.brand_id,user?.role,sorted(user?.branch_ids),
+      sorted(user?.effective_permissions),sorted(user?.operations_brands?.map(brand=>brand.id)),
+      grants??central,delivery&&{...delivery,branch_ids:sorted(delivery.branch_ids),
+        supported_shift_ids:sorted(delivery.supported_shift_ids)}]);
+  }
   // Keep the current work DOM and inputs intact, but make it inaccessible until
   // live access is confirmed. The recovery surface contains no employee data.
   function setEmployeeAccessPending(pending,checking=false){
     const shell=$('#app-shell');
     let recovery=$('#work-access-recovery');
+    const wasPending=document.documentElement.hasAttribute('data-work-access-pending');
     if(!pending){
       document.documentElement.removeAttribute('data-work-access-pending');
       if(shell)shell.inert=false;
       if(recovery){if(recovery.open)recovery.close();recovery.hidden=true;}
       return;
     }
-    ownerDashboardController?.pause();productSalesController?.pause();
+    connectionNotice(false);
+    if(!wasPending){ownerDashboardController?.pause();productSalesController?.pause();}
     if(!recovery){
       recovery=document.createElement('dialog');recovery.id='work-access-recovery';
       recovery.className='work-access-recovery';recovery.tabIndex=-1;
@@ -2889,7 +2949,6 @@ if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<
     $('#work-access-recovery-title',recovery).textContent=checking?tr('جارٍ التحقق من الجلسة','Checking your session'):tr('جاري استعادة الاتصال والتحقق','Restoring connection and verifying access');
     $('#work-access-recovery-message',recovery).textContent=checking?tr('نؤكد صلاحية الدخول عند الرجوع للصفحة. ستظهر بياناتك تلقائيًا بعد التحقق.','Verifying access when you return. Your page will appear automatically after verification.'):tr('تعذر تأكيد صلاحية الدخول الآن. بيانات الصفحة محفوظة في مكانها، وستعود تلقائيًا بعد نجاح التحقق.','Access cannot be confirmed right now. This page is preserved and will return automatically after verification succeeds.');
     $('button',recovery).textContent=tr('إعادة المحاولة','Retry now');
-    const wasPending=document.documentElement.hasAttribute('data-work-access-pending');
     recovery.hidden=false;
     if(!recovery.open)recovery.showModal();
     document.documentElement.setAttribute('data-work-access-pending','');
@@ -2898,21 +2957,36 @@ if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<
   }
   async function refreshEmployeeAccess(){
     if(trialMode||!state.user||permissionRefreshBusy||document.hidden||window.navigator?.onLine===false)return;
+    clearTimeout(permissionTimer);
     permissionRefreshBusy=true;const previous=state.user,generation=permissionRefreshGeneration;
-    const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),5000);
+    const started=Date.now(),monotonic=performance.now();
+    lastCheckStarted=monotonic;
+    const controller=new AbortController();activeAccessController=controller;
+    const workCheckId=globalThis.crypto?.randomUUID?.();
+    // A slow but working link can repeatedly miss the normal deadline. Give
+    // retries time to finish; the independent display deadline still applies.
+    const timeout=setTimeout(()=>controller.abort(),accessFailures||slowSessionLink?8000:5000);
     try{
-      const d=await api('/api/session',{signal:controller.signal});
+      const d=await api('/api/session',{signal:controller.signal,accessGeneration:generation,workCheckId});
       if(state.user?.id!==previous.id||generation!==permissionRefreshGeneration||document.hidden)return;
-      if(!d.user||d.user.id!==previous.id||!d.csrf_token||d.reauthentication_required){revokeEmployeeView();return;}
+      // A captive portal or proxy can return HTTP 200 with an unrelated body.
+      if(!d||typeof d!=='object'||!Object.hasOwn(d,'user')||
+         (d.user!==null&&(!d.user?.id||!Object.hasOwn(d,'csrf_token')))){
+        const error=new Error('Invalid session response');error.code='SESSION_PROTOCOL';throw error;
+      }
+      if(!d.user||d.user.id!==previous.id||d.user.role==='customer'||d.user.active===false||!d.csrf_token||d.reauthentication_required){revokeEmployeeView();return;}
+      if(Math.max(Date.now()-started,performance.now()-monotonic)>=accessWindowMs){setEmployeeAccessPending(true);return;}
       const changed=employeeAccessScope(previous)!==employeeAccessScope(d.user);
       state.user=d.user;state.csrf=d.csrf_token;
-      if(!changed&&!employeeScopeRefreshRequired){setEmployeeAccessPending(false);return;}
+      slowSessionLink=performance.now()-monotonic>=4500;
+      confirmEmployeeAccess(started,monotonic);
+      if(!changed&&!employeeScopeRefreshRequired){restoreVerifiedWork();return;}
       employeeScopeRefreshRequired=true;
       if(changed){ownerDashboardController?.reset();productSalesController?.reset();}
       setEmployeeAccessPending(true);
       // Scope revocation cannot be declined by an unsaved-operation prompt.
       $('#modal').close();$('#modal-body').replaceChildren();state.closureDirty=false;
-      state.staff=null;state.orders=[];state.shifts=[];state.conversations=[];
+      state.staff=null;state.drivers=[];state.operationPeople=null;state.accountingViews={};state.employeeActivityViews={};state.orders=[];state.shifts=[];state.conversations=[];
       state.branches=[];state.branchBrand=null;state.config=null;state.selectedConversation=null;
       state.chatHistory.clear();state.fleetView=null;state.timingView=null;
       if(state.filters?.branch_id&&!state.user.branch_ids?.includes(state.filters.branch_id))state.filters.branch_id='';
@@ -2920,45 +2994,68 @@ if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<
       const scope=employeeAccessScope(state.user),rendered=await loadPage();
       hideUnavailableActions();
       if(rendered===true&&state.user?.id===previous.id&&generation===permissionRefreshGeneration&&!document.hidden&&employeeAccessScope(state.user)===scope){
-        employeeScopeRefreshRequired=false;setEmployeeAccessPending(false);
+        employeeScopeRefreshRequired=false;
+        if(accessAge()<accessWindowMs)restoreVerifiedWork();
         setStatus(tr('حدّث المالك صلاحيات حسابك.','The owner updated your account permissions.'));
       }
     }catch(e){
       if(state.user?.id===previous.id&&generation===permissionRefreshGeneration){
         if([401,403].includes(e.status))revokeEmployeeView();
-        else setEmployeeAccessPending(true);
+        else {
+          if(!accessFailures)console.info('work-session-check',{result:controller.signal.aborted?'timeout':e.status||(e.code==='SESSION_PROTOCOL'?'protocol':'network'),workCheckId,elapsedMs:Math.round(performance.now()-monotonic)});
+          accessFailures++;
+          if(accessAge()>=accessWindowMs||employeeScopeRefreshRequired||document.documentElement.hasAttribute('data-work-access-pending'))setEmployeeAccessPending(true);
+          else connectionNotice(true);
+        }
       }
     }finally{
-      clearTimeout(timeout);permissionRefreshBusy=false;
-      // A pre-suspension response cannot authorize a later visible page.
-      // Recheck immediately, rather than leaving the work screen blank until a poll.
-      if(state.user?.id===previous.id&&generation!==permissionRefreshGeneration&&!document.hidden)void refreshEmployeeAccess();
+      clearTimeout(timeout);permissionRefreshBusy=false;activeAccessController=null;
+      if(state.user&&!document.hidden&&window.navigator?.onLine!==false){
+        if(generation!==permissionRefreshGeneration)void refreshEmployeeAccess();
+        else {
+          const delay=accessFailures?Math.min(12000,1500*2**Math.min(accessFailures-1,3)):5000;
+          scheduleAccessCheck(delay+Math.random()*1000);
+        }
+      }
+    }
+  }
+  function restoreVerifiedWork(){
+    const wasPending=document.documentElement.hasAttribute('data-work-access-pending');
+    setEmployeeAccessPending(false);
+    if(wasPending){
+      if(state.page==='ownerDashboard')void ownerDashboardController?.resume();
+      if(state.page==='productSales')void productSalesController?.resume();
     }
   }
   function revokeEmployeeView(){
     for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
     $('#modal-body').replaceChildren();
-    state.staff=null;state.orders=[];state.shifts=[];state.conversations=[];state.requestKeys.clear();
+    state.staff=null;state.drivers=[];state.operationPeople=null;state.accountingViews={};state.employeeActivityViews={};state.orders=[];state.shifts=[];state.conversations=[];state.requestKeys.clear();
     employeeScopeRefreshRequired=false;setEmployeeAccessPending(false);
     showLogin();
     setStatus(tr('انتهى تصريح الدخول. راجع الإدارة أو سجّل الدخول بحساب مخوّل.','Access ended. Contact management or sign in with an authorized account.'),true);
   }
   function recheckEmployeeView(){
     if(trialMode||!state.user)return;
-    permissionRefreshGeneration++;
+    permissionRefreshGeneration++;clearTimeout(permissionTimer);
+    activeAccessController?.abort();
     setEmployeeAccessPending(true,true);
     if(!document.hidden)void refreshEmployeeAccess();
   }
   document.addEventListener('visibilitychange',recheckEmployeeView);
-  window.addEventListener('pageshow',recheckEmployeeView);
-  // Focus alone (address bar, camera/file dialog, browser chrome) is not a
-  // background-page resume. Revalidate without blanking an already visible UI.
-  // visibilitychange/pageshow/offline still mask work before a real resume;
-  // failed checks and server revocation retain the fail-closed path above.
-  window.addEventListener('focus',()=>{if(!document.hidden)void refreshEmployeeAccess();});
-  window.addEventListener('online',recheckEmployeeView);
-  window.addEventListener('offline',recheckEmployeeView);
-  setInterval(refreshEmployeeAccess,2000);
+  window.addEventListener('pageshow',event=>{if(event.persisted)recheckEmployeeView();});
+  window.addEventListener('focus',()=>{
+    if(!state.user||trialMode||document.hidden)return;
+    if(accessAge()>=accessWindowMs)setEmployeeAccessPending(true);
+    if(!accessFailures&&performance.now()-lastCheckStarted>=1500)void refreshEmployeeAccess();
+  });
+  window.addEventListener('online',()=>{if(!document.hidden)void refreshEmployeeAccess();});
+  window.addEventListener('offline',()=>{
+    if(!state.user||trialMode)return;
+    ++permissionRefreshGeneration;clearTimeout(permissionTimer);activeAccessController?.abort();
+    if(accessAge()>=accessWindowMs||document.documentElement.hasAttribute('data-work-access-pending'))setEmployeeAccessPending(true);
+    else connectionNotice(true);
+  });
   new MutationObserver(hideUnavailableActions).observe($('#content'),{childList:true,subtree:true});
   async function managerMailSettings(id){
     if(state.user?.role!=='owner')return;

@@ -49,7 +49,7 @@
   <link rel="stylesheet" href="/assets/operating-reports.css?v=20261108-delivery-workload">
   <script src="/assets/operating-reports.js?v=20261108-compact-delivery" defer></script>
   <link rel="stylesheet" href="/assets/owner-dashboard.css?v=20261102-owner-mobile1">
-  <script src="/assets/owner-dashboard.js?v=20261102-owner-mobile1" defer></script>
+  <script src="/assets/owner-dashboard.js?v=session-recovery-20261201" defer></script>
   <script src="/assets/branch-proximity.js?v=20261031-manager-mail1" defer></script>
   <link rel="stylesheet" href="/assets/followup-cards.css?v=20261031-manager-mail1">
   <script src="/assets/owner-employee-activity.js?v=20261101" defer></script>
@@ -57,7 +57,7 @@
   <script src="/assets/driver-fuel-report.js?v=20261102-shift-cards-pdf1" defer></script>
   <script src="/assets/accounting-alerts.js?v=accounting-work-20261121" defer></script>
   <script src="/assets/operations-navigation.js?v=20261102-menu1" defer></script>
-  <script src="/ops.js?v=accounting-work-20261121" defer></script>
+  <script src="/ops.js?v=session-recovery-20261201" defer></script>
   <link rel="stylesheet" href="/assets/dispatch-map.css?v=20261021-tracking1">
   <script src="/assets/order-tracking.js?v=20261028-auto-eta3" defer></script>
   <script src="/assets/dispatch-map.js?v=20261030-diagnostic2" defer></script>
@@ -75,6 +75,7 @@
     <div class="header-actions"><a id="interview-link" href="/ops/interviews" hidden>مقابلات التوظيف</a><script defer src="/assets/interview-link.js?v=20261125-sms"></script><span id="session-label"></span><button type="button" id="language" class="quiet" lang="en">English</button><button type="button" id="logout" class="quiet" hidden>خروج</button></div>
   </header>
   <div id="status" role="status" aria-live="polite" class="status-line">جاري التحقق من الجلسة…</div>
+  <div id="work-connection-notice" class="status-line" role="status" aria-live="polite" hidden></div>
   <div class="app-shell" id="app-shell" hidden>
     <aside class="side"><nav id="navigation" aria-label="التشغيل"></nav><p id="scope-note" class="muted"></p></aside>
     <main id="main" tabindex="-1"><div id="driver-checks"></div><div id="driver-location" hidden></div><div id="page-heading" class="page-heading"></div><div id="content"></div></main>

@@ -269,6 +269,13 @@ def test_owner_widget_filters_pagination_refresh_faults_and_mobile_layout(width,
         page.evaluate('()=>widget.refresh()')
         assert len(control['requests']) == requests_before
         expect(page.locator('#owner-start')).to_have_value('2026-10-27')
+        page.evaluate("()=>{window.draftNode=document.querySelector('#owner-start');widget.pause()}")
+        assert page.evaluate("()=>widget.refresh({force:true})") is False
+        assert len(control['requests']) == requests_before
+        assert page.evaluate('()=>Promise.all([widget.resume(),widget.resume()])') == [True, False]
+        assert len(control['requests']) == requests_before + 1
+        assert page.evaluate("()=>draftNode===document.querySelector('#owner-start')")
+        expect(page.locator('#owner-start')).to_have_value('2026-10-27')
         page.get_by_role('button', name='تطبيق الفترة', exact=True).click()
         expect(page.locator('#owner-period-basis')).to_contain_text('2026-10-27')
         assert 'start=2026-10-27' in control['requests'][-1] and 'end=2026-10-28' in control['requests'][-1]
@@ -421,7 +428,8 @@ def test_product_workspace_has_scoped_filters_totals_and_no_owner_controls(width
         page.add_style_tag(content=(ROOT/'public/ops.css').read_text()+(ROOT/'public/assets/owner-dashboard.css').read_text())
         page.add_script_tag(content=(ROOT/'public/assets/owner-dashboard.js').read_text())
         page.evaluate('''async user=>{
-            window.widget=KPSOwnerDashboard.create({productOnly:true,getUser:()=>user,getScope:()=> 'report',
+            window.reportScope='report';
+            window.widget=KPSOwnerDashboard.create({productOnly:true,getUser:()=>user,getScope:()=>reportScope,
                 getLang:()=> 'ar',isActive:()=>true,
                 api:async (url,options)=>{const response=await fetch(url,options);return response.json();}});
             await widget.mount(document.querySelector('#report'));
@@ -444,6 +452,16 @@ def test_product_workspace_has_scoped_filters_totals_and_no_owner_controls(width
         expect(page.locator('#owner-products tbody tr')).to_have_count(1)
         expect(page.locator('#owner-product-totals')).to_contain_text('5')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+        before = len(calls)
+        page.evaluate("()=>{window.draftNode=document.querySelector('#owner-product-search');widget.pause()}")
+        assert page.evaluate('()=>Promise.all([widget.resume(),widget.resume()])') == [True, False]
+        assert len(calls) == before + 1
+        assert page.evaluate("()=>draftNode===document.querySelector('#owner-product-search')")
+        expect(page.locator('#owner-product-search')).to_have_value('قهوة')
+        expect(page.locator('#owner-products tbody tr')).to_have_count(1)
+        page.evaluate("()=>{widget.pause();reportScope='different-branch'}")
+        assert page.evaluate('()=>widget.resume()') is False
+        assert len(calls) == before + 1
         assert calls and all(urlsplit(url).path == '/api/owner-dashboard/product-sales' for url in calls)
         assert parse_qs(urlsplit(calls[0]).query)['brand_id'] == ['kps']
         browser.close()

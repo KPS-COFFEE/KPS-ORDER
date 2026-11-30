@@ -91,7 +91,10 @@ def test_offline_work_is_hidden_and_revocation_is_checked_before_it_can_reappear
         page.goto(base+'/ops',wait_until='networkidle')
         expect(page.locator('#app-shell')).to_be_visible()
         work.set_offline(True)
-        expect(page.locator('html')).to_have_attribute('data-work-access-pending','')
+        expect(page.locator('#work-connection-notice')).to_be_visible()
+        expect(page.locator('#app-shell')).to_be_visible()
+        # Exhaust the bounded offline grace, then revoke the actual employee.
+        expect(page.locator('html')).to_have_attribute('data-work-access-pending','',timeout=32_000)
         expect(page.locator('#app-shell')).not_to_be_visible()
         pause(admin,base,headers,employee)
         work.set_offline(False)
@@ -183,7 +186,7 @@ def test_ordinary_window_focus_rechecks_live_access_without_blanking_work(
               window.__unexpectedAccessMasks.push(document.documentElement.hasAttribute('data-work-access-pending'));
           }).observe(document.documentElement,{attributes:true});
         }''')
-        with page.expect_response(lambda r:r.url.endswith('/api/session') and r.status==200):
+        with page.expect_response(lambda r:r.url.endswith('/api/session') and r.status==200,timeout=7000):
             page.evaluate("window.dispatchEvent(new Event('focus'))")
         expect(page.locator('#app-shell')).to_be_visible()
         assert page.evaluate('window.__unexpectedAccessMasks')==[]

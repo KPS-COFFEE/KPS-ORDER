@@ -110,7 +110,7 @@ test('a fresh delegated inbox click reaches the actual widget and decision throu
  ctx.state={user:{id:'delegate',role:'admin',brand_id:'enbishan',effective_permissions:['orders_cancel_after_print'],central_operations:{brands:[{id:'kps',branch_ids:['kps-1']},{id:'enbishan',branch_ids:['enb-1']}]}},page:'interventionInbox',orders:[],busy:new Set()};
  ctx.can=permission=>ctx.state.user.effective_permissions.includes(permission);
  vm.createContext(ctx);
- vm.runInContext(between('  async function api(','  async function scopedApi(')+between('  async function mutation(','  async function ownerOperationalConfirm(')+between('  function pageLoadScope(','  function assertPageLoad(')+between('  function actionPermission(','  function hideUnavailableActions(')+between('  async function openOrderIntervention(','  async function openTaskIntervention(')+between('  async function interventionInbox(','  async function accounting('),ctx);
+ vm.runInContext(between('  async function api(','  async function scopedApi(')+between('  async function mutation(','  async function ownerOperationalConfirm(')+between('  function employeeAccessScope(','  // Keep the current work DOM')+between('  function pageLoadScope(','  function assertPageLoad(')+between('  function actionPermission(','  function hideUnavailableActions(')+between('  async function openOrderIntervention(','  async function openTaskIntervention(')+between('  async function interventionInbox(','  async function accounting('),ctx);
  vm.runInContext(fs.readFileSync('public/assets/order-interventions.js','utf8'),ctx);
  vm.runInContext(between("  document.addEventListener('click',async e=>{\n    const page=","  $('#modal-close').addEventListener"),ctx);
  await ctx.interventionInbox();

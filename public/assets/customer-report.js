@@ -97,6 +97,7 @@
     $('definitions').replaceChildren(...lines.map(x=>node('li',x)));
     $('generated').textContent=tr('آخر تحديث: ','Updated: ')+new Intl.DateTimeFormat(en?'en-GB':'ar-SA',{calendar:'gregory',dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Riyadh'}).format(new Date(data.generated_at))+' · '+tr('الطباعة تشمل الصفحة المعروضة من ترتيب العملاء وجميع أيام الفترة.','Print includes the displayed ranking page and all days in the period.');
   }
+  let accessExpiry;
   function maskAccess() { document.documentElement.setAttribute('data-customer-access-pending',''); }
   function clearReport() {
     data=null;applied=null;offset=0;$('report-content').hidden=true;
@@ -107,7 +108,7 @@
     if(stopped)return;
     stopped=true;accessAllowed=false;requestId++;accessGeneration++;
     controller?.abort();accessController?.abort();controller=accessController=null;
-    clearInterval(accessTimer);clearReport();HTMLFormElement.prototype.reset.call(form);form.hidden=true;
+    clearInterval(accessTimer);clearTimeout(accessExpiry);clearReport();HTMLFormElement.prototype.reset.call(form);form.hidden=true;
     actor=accessFingerprint=null;
     $('report-status').className='error';
     $('report-status').textContent=message||tr('انتهى تصريح الدخول. سجّل الدخول بحساب مالك نشط.','Access ended. Sign in with an active owner account.');
@@ -117,7 +118,7 @@
   async function checkAccess() {
     if(stopped||document.hidden||!navigator.onLine)return false;
     if(accessPromise)return accessPromise;
-    const generation=++accessGeneration,proofController=new AbortController();accessController=proofController;
+    const started=Date.now(),generation=++accessGeneration,proofController=new AbortController();accessController=proofController;
     const timeout=setTimeout(()=>proofController.abort(),5000);
     accessPromise=(async()=>{
       try {
@@ -150,6 +151,11 @@
         const fingerprint=JSON.stringify([user.id,user.brand_id,user.home_brand_id,user.branch_ids,user.effective_permissions]);
         const scopeChanged=accessFingerprint&&accessFingerprint!==fingerprint;
         if(scopeChanged){requestId++;controller?.abort();controller=null;clearReport();}
+        const remaining=8000-(Date.now()-started);
+        if(remaining<=0){accessAllowed=false;maskAccess();return false;}
+        clearTimeout(accessExpiry);
+        accessExpiry=setTimeout(()=>{accessAllowed=false;maskAccess();},remaining);
+        if(data&&!accessAllowed){$('report-status').className='';$('report-status').textContent='';}
         actor=user.id;accessFingerprint=fingerprint;accessAllowed=true;
         brand=user.brand_id;if(projected)headers['X-Operations-Brand']=brand;else delete headers['X-Operations-Brand'];
         $('back-link').href='/ops?operations_brand='+encodeURIComponent(brand);
@@ -171,7 +177,7 @@
   }
   function pauseAccess() {
     if(stopped)return;
-    maskAccess();accessAllowed=false;accessGeneration++;accessController?.abort();accessController=null;accessPromise=null;
+    maskAccess();clearTimeout(accessExpiry);accessAllowed=false;accessGeneration++;accessController?.abort();accessController=null;accessPromise=null;
     if(controller)reportPending=true;requestId++;controller?.abort();controller=null;
   }
   async function resumeAccess() {
@@ -213,9 +219,9 @@
     localize();form.elements.start.max=today();form.elements.end.max=today();preset('month');maskAccess();
     if(await checkAccess())if(!controller)await load();
   }
-  const accessTimer=setInterval(async()=>{if(await checkAccess())if(reportPending&&!controller)void load();},2000);
+  const accessTimer=setInterval(async()=>{if(await checkAccess())if(reportPending&&!controller)void load();},5000);
   document.addEventListener('visibilitychange',resumeAccess);
-  for(const event of ['online','focus'])window.addEventListener(event,resumeAccess);
+  window.addEventListener('online',resumeAccess);
   window.addEventListener('offline',pauseAccess);
   window.addEventListener('pagehide',()=>{pauseAccess();stopped=true;clearInterval(accessTimer);});
   window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();else void resumeAccess();});
