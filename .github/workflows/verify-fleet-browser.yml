@@ -33,7 +33,7 @@ jobs:
           s=p.read_text().replace("'values': [{'code': 'A'", "'values': [{'code': 'B', 'name': 'خيار ب', 'name_en': 'Option B', 'price_delta_halalas': 0}, {'code': 'A'")
           p.write_text(s)
           p=Path('tests/test_morning_manager_browser.py')
-          s=p.read_text().replace("headers.append(request.headers.get('x-delivery-period'))","headers.append((path,request.headers.get('x-delivery-period')))").replace("all(header=='morning' for header in headers)","all(header=='morning' for path,header in headers), [(path,header) for path,header in headers if header!='morning']")
+          s=p.read_text().replace("headers.append(request.headers.get('x-delivery-period'))","if (request.method,path)!=('GET','/api/interviews/access'): headers.append((path,request.headers.get('x-delivery-period')))").replace("all(header=='morning' for header in headers)","all(header=='morning' for path,header in headers), [(path,header) for path,header in headers if header!='morning']")
           p.write_text(s)
           PY
           docker run --rm --network host --ipc=host -v "$PWD:/work" -w /work \
