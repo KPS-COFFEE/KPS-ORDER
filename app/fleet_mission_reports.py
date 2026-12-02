@@ -5,7 +5,7 @@ import base64
 import io
 import logging
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -60,6 +60,23 @@ def clock(t):
     return service_hours.local_time(t).strftime("%H:%M") if t else "—"
 
 
+def stop_detail(stop, now):
+    arrival = datetime.fromisoformat(stop["arrived_at"]) if stop.get("arrived_at") else None
+    departure = datetime.fromisoformat(stop["departed_at"]) if stop.get("departed_at") else None
+    state = {"pending": "عند الفرع" if arrival else "مجدول", "done": "تم", "missed": "تعذر"}[stop["state"]]
+    parts = [stop["name"], state]
+    if arrival:
+        parts.append("وصول " + clock(arrival))
+        if departure:
+            parts.append("مغادرة " + clock(departure))
+        parts.append(f"مدة الوقوف {duration(arrival, departure or now)} د")
+    elif stop.get("time"):
+        parts.append("وقت التسجيل " + clock(datetime.fromisoformat(stop["time"])))
+    if stop.get("note"):
+        parts.append(stop["note"])
+    return " · ".join(parts)
+
+
 def snapshot(c, brand, day, now):
     missions = c.execute(
         """SELECT m.*, v.plate, concat_ws(' · ',v.details->>'type',nullif(v.details->>'color','')) model, mc.art,
@@ -101,16 +118,7 @@ def snapshot(c, brand, day, now):
                 [
                     m["inspection"],
                     m["outcome"],
-                    *(
-                        s["name"]
-                        + " ("
-                        + {"pending": "مجدول", "done": "تم", "missed": "تعذر"}[
-                            s["state"]
-                        ]
-                        + ") "
-                        + s.get("note", "")
-                        for s in m["stops"]
-                    ),
+                    *(stop_detail(s, now) for s in m["stops"]),
                     *(
                         "بنزين " + str(v) + "٪"
                         for v in (m["start_fuel"], m["end_fuel"])
@@ -150,6 +158,7 @@ def snapshot(c, brand, day, now):
                 distance=km,
                 custody=custody,
                 details=report_detail,
+                stop_history="\n".join(stop_detail(s, now) for s in m["stops"]),
                 parent=m["parent_id"],
             )
         )
@@ -334,6 +343,8 @@ def make_pdf(rows, group, day):
             for row in car_rows:
                 fields = [row.get(k) for k in ("status","distance","minutes","plan","end","start")]
                 fields.append(f"{row['id']} · {row['employee']}\n{row['task']}")
+                if row.get("stop_history"):
+                    fields[-1] += "\n" + row["stop_history"]
                 plate = str(row.get("plate") or "—")
                 parts = re.fullmatch(r"\s*(\d{1,4})\s*([ابحدرسصطعقكلمنهوى](?:\s*[ابحدرسصطعقكلمنهوى]){2})\s*", plate)
                 if parts:
@@ -632,4 +643,3 @@ async def poll_loop():
                 "fleet_morning_worker_failure type=%s", type(exc).__name__
             )
         await asyncio.sleep(15)
-

@@ -4,7 +4,7 @@ const $=q=>document.querySelector(q),all=q=>Array.from(document.querySelectorAll
 const safe=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const opts=(list,empty)=> (empty===undefined?'':'<option value="">'+safe(empty)+'</option>')+Object.entries(list).map(([v,t])=>'<option value="'+safe(v)+'">'+safe(t)+'</option>').join('');
 const names={requested:'بانتظار الموافقة',approved:'معتمد',issued:'جاهز للاستلام',active:'على الطريق',completed:'مكتمل',cancelled:'ملغى',idle:'بلا أمر'};
-const actions={amend:"تعديل واعتماد",replace:"استلام المفتاح وتسليم بديل",approve:'موافقة',issue:'تجهيز المفتاح',start:'استلام وبدء',finish:'إنهاء المهمة',arrive:'تمت زيارة الفرع',miss:'تعذر التوريد',request_return:'طلب تسليم المفتاح',return:'تأكيد استلام الإدارة',cancel:'إلغاء الأمر'};
+const actions={amend:"تعديل واعتماد",replace:"استلام المفتاح وتسليم بديل",approve:'موافقة',issue:'تجهيز المفتاح',start:'استلام وبدء',finish:'إنهاء المهمة',arrive:'وصلت الفرع',depart:'غادرت الفرع',miss:'تعذر التوريد',request_return:'طلب تسليم المفتاح',return:'تأكيد استلام الإدارة',cancel:'إلغاء الأمر'};
 const lines=['local','riyadh','east','selected'];
 const C=$('#create').elements,F=$('#filters').elements,R=$('#routeForm').elements;
 let data,csrf,lead,director,selection,reportSeq=0,workTab,report,picks=[],routePicks=[];
@@ -24,6 +24,25 @@ function formGuard(form,cb,id){
  form.onsubmit=async e=>{e.preventDefault();const b=form.querySelector('button:last-of-type[type=submit]')||form.lastElementChild;b.disabled=true;
  try{if(id)$(id).textContent='';await cb();}catch(e){if(id)$(id).textContent=e.message;else error(e);}finally{b.disabled=false;}};
 }
+function stopHistory(m){
+ const next=m.stops.find(s=>s.state==='pending');
+ const clock=value=>new Date(value).toLocaleTimeString('ar-SA',{timeZone:'Asia/Riyadh',hour:'2-digit',minute:'2-digit'});
+ return m.stops.map(s=>{
+   const parts=[s.name];
+   if(s.arrived_at){
+     parts.push('وصول '+clock(s.arrived_at));
+     if(s.departed_at)parts.push('مغادرة '+clock(s.departed_at));
+     else parts.push('عند الفرع');
+     const end=s.departed_at?Date.parse(s.departed_at):Date.now();
+     parts.push(Math.max(0,Math.floor((end-Date.parse(s.arrived_at))/60000))+' د');
+   }else if(s.time)parts.push('وقت التسجيل '+clock(s.time));
+   if(s.state==='done')parts.push('تمت الزيارة');
+   if(s.state==='missed')parts.push('تعذر التوريد');
+   if(s===next&&!s.arrived_at&&m.status==='active')parts.push('الفرع التالي');
+   if(s.note)parts.push(s.note);
+   return '<p>'+safe(parts.join(' · '))+'</p>';
+ }).join('');
+}
 async function reload(){
  data=await api('/api/fleet-missions/workspace');lead=['owner','director','fleet_manager'].includes(data.role);director=['owner','director'].includes(data.role);
  const branches=$('#supervisorBranches');
@@ -38,12 +57,12 @@ async function reload(){
  if(lead&&m.status==='requested')acts.push('approve');
  if(lead&&m.status==='approved'&&!own&&!m.parent_id)acts.push('issue');
  if(mine&&(m.status==='issued'||m.status==='approved'&&own&&(m.category==='permanent'||m.parent_id)))acts.push('start');
- if(mine&&m.status==='active'){if(m.stops.some(s=>s.state==='pending'))acts.push('arrive','miss');else acts.push('finish');}
+ if(mine&&m.status==='active'){const next=m.stops.find(s=>s.state==='pending');if(next)acts.push(next.arrived_at?'depart':'arrive','miss');else acts.push('finish');}
  if(m.status==='completed'&&own&&!m.parent_id&&!m.returned_at&&m.category!=='permanent'){
  if(mine&&!m.return_requested_at)acts.push('request_return');if(lead&&m.return_requested_at)acts.push('return');}
  if(['approved','requested'].includes(m.status)||lead&&m.status==='issued')acts.push('cancel');
  const minutes=m.started_at?Math.max(0,Math.floor(((m.ended_at?Date.parse(m.ended_at):Date.now())-Date.parse(m.started_at))/60000)):null;
- return '<article><small>أمر '+safe(m.id)+' · '+safe(names[m.status])+'</small><h3>'+safe(data.kinds[m.kind])+'</h3><p>'+safe(m.display_name)+' · '+safe(m.destination)+'</p>'+plate(m.plate)+'<p>'+safe(new Date(m.scheduled_at).toLocaleString('ar-SA',{timeZone:'Asia/Riyadh',dateStyle:'short',timeStyle:'short'}))+'</p><small>المخطط '+m.planned_minutes+' د'+(minutes===null?'':' · الفعلي '+minutes+' د')+'</small><div class="actions">'+acts.map(a=>buttons(a,m.id)).join('')+'</div></article>';
+ return '<article><small>أمر '+safe(m.id)+' · '+safe(m.status==='active'&&m.stops.some(s=>s.arrived_at&&s.state==='pending')?'عند الفرع':names[m.status])+'</small><h3>'+safe(data.kinds[m.kind])+'</h3><p>'+safe(m.display_name)+' · '+safe(m.destination)+'</p>'+plate(m.plate)+'<p>'+safe(new Date(m.scheduled_at).toLocaleString('ar-SA',{timeZone:'Asia/Riyadh',dateStyle:'short',timeStyle:'short'}))+'</p><small>المخطط '+m.planned_minutes+' د'+(minutes===null?'':' · الفعلي '+minutes+' د')+'</small>'+stopHistory(m)+'<div class="actions">'+acts.map(a=>buttons(a,m.id)).join('')+'</div></article>';
  }).join('')||'لا توجد أوامر حركة.';
 }
 function tab(name){
@@ -114,8 +133,8 @@ function action(a,id){
  const meter=['start','finish'].includes(a);
  $('#actionFields').innerHTML=(meter?'<label>قراءة العداد (كم)<input type="number" name="km" min="0" max="10000000" required></label><label><span><input type="checkbox" name="broken"> العداد معطل</span></label><label>مستوى البنزين<select name="fuel" required>'+opts({0:'فارغ',25:'ربع',50:'نصف',75:'ثلاثة أرباع',100:'ممتلئ'},'اختر المستوى')+'</select></label>':'')+
  (a==='start'?'<label>فحص المركبة<select name="inspection" required>'+opts({'سليمة':'سليمة','ملاحظة':'توجد ملاحظة'},'اختر نتيجة الفحص')+'</select></label>':'')+
- (a==='arrive'||a==='miss'?'<p>'+safe(m.stops.find(s=>s.state==='pending')?.name)+'</p>':'')+
- (['finish','start','miss','cancel'].includes(a)?'<label>'+(m.kind==='supervision'&&a==='finish'?'تقرير نهاية اليوم والفروع التي زرتها':'الملاحظات / السبب')+'<textarea maxlength="400" name="note" '+(a==='miss'||m.kind==='supervision'&&a==='finish'?'required':'')+'></textarea></label>':'');
+ (['arrive','depart','miss'].includes(a)?'<p>'+safe(m.stops.find(s=>s.state==='pending')?.name)+'</p>':'')+
+ (['finish','start','depart','miss','cancel'].includes(a)?'<label>'+(m.kind==='supervision'&&a==='finish'?'تقرير نهاية اليوم والفروع التي زرتها':a==='depart'?'نتيجة التوريد':'الملاحظات / السبب')+'<textarea maxlength="400" name="note" '+(['depart','miss'].includes(a)||m.kind==='supervision'&&a==='finish'?'required':'')+'></textarea></label>':'');
  if(a==='replace'||a==='amend'){
  const people=Object.fromEntries(data.staff.map(s=>[s.id,s.display_name]));
  const fields=$('#actionFields');
@@ -167,7 +186,11 @@ $('#filters').onchange=e=>{if([F.group,F.day].includes(e.target))resetFilters();
    logout.hidden=false;
    logout.onclick=async()=>{try{await api('/api/auth/logout',{method:'POST',body:{}});location.replace('/ops');}catch(e){error(e);}};
  }
+ let refreshing=false;
+ setInterval(async()=>{
+   if(!lead||workTab!=='orders'||document.hidden||document.querySelector('dialog[open]')||refreshing)return;
+   refreshing=true;try{await reload();}catch(e){error(e);}finally{refreshing=false;}
+ },30000);
  await reload();$('#msg').textContent='';$('#content').hidden=false;
  F.day.value=dateAt(Date.now()-86400000).slice(0,10);resetFilters();tab(lead?'reports':'orders');})().catch(error);
 })();
-
