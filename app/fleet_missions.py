@@ -57,6 +57,7 @@ class Action(Form):
         "return",
         "cancel",
         "arrive",
+        "depart",
         "miss",
     ]
     km: int | None = Field(default=None, ge=0, le=10000000)
@@ -341,7 +342,7 @@ def transition(
             if a in ("approve", "issue", "return", "amend", "replace") and not lead:
                 deny()
             if (
-                a in ("start", "finish", "arrive", "miss", "request_return")
+                a in ("start", "finish", "arrive", "depart", "miss", "request_return")
                 and emp != uid
             ):
                 deny()
@@ -449,18 +450,25 @@ def transition(
                         car["vehicle_id"],
                     ),
                 )
-            elif a in ("arrive", "miss") and state == "active":
-                if a == "miss" and not body.note:
-                    invalid("اكتب سبب تعذر التوريد.")
+            elif a in ("arrive", "depart", "miss") and state == "active":
+                if a in ("depart", "miss") and not body.note.strip():
+                    invalid("سجّل نتيجة التوريد أو سبب التعذر.")
                 stops = m["stops"]
                 stop = next((s for s in stops if s["state"] == "pending"), None)
                 if not stop or stop["id"] != body.stop_id:
                     conflict("اختر المحطة التالية حسب ترتيب الرحلة.")
-                stop.update(
-                    state="done" if a == "arrive" else "missed",
-                    note=body.note,
-                    time=service_hours.now_riyadh().isoformat(),
-                )
+                stamp = service_hours.now_riyadh().isoformat()
+                if a == "arrive":
+                    if stop.get("arrived_at"):
+                        conflict("الوصول مسجل لهذا الفرع.")
+                    stop["arrived_at"] = stamp
+                else:
+                    if a == "depart" and not stop.get("arrived_at"):
+                        conflict("سجّل الوصول قبل المغادرة.")
+                    stop.update(state="done" if a == "depart" else "missed",
+                                note=body.note.strip(), time=stamp)
+                    if stop.get("arrived_at"):
+                        stop["departed_at"] = stamp
                 c.execute(
                     "UPDATE fleet_missions SET stops=%s WHERE id=%s",
                     (db.json(stops), oid),
@@ -567,4 +575,3 @@ def check_available(c, m, car):
         ).fetchone()
     ):
         conflict("يوم المشرف مقفل.")
-
