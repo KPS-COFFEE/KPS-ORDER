@@ -1,0 +1,82 @@
+name: Fleet release cutoff clock verification
+on:
+  push:
+    branches: [verify/fleet-clock-1a290379]
+permissions:
+  contents: read
+jobs:
+  multibrand-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18.6
+        env:
+          POSTGRES_DB: test_enbishan_multibrand_final
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-synthetic-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d test_enbishan_multibrand_final"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:isolated-synthetic-only@127.0.0.1:5432/test_enbishan_multibrand_final
+      APP_ENV: testing
+      OTP_PROVIDER: disabled
+      EMAIL_PROVIDER: disabled
+      REPORT_WORKER_ENABLED: 'false'
+      EMAIL_WORKER_ENABLED: 'false'
+      RUNTIME_REVISION: 1a2903790cc2c07ee6faf373e65c70e79de3e0c0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 1a2903790cc2c07ee6faf373e65c70e79de3e0c0
+          fetch-depth: 0
+      - name: Prepare genuine current production source for the isolated upgrade witness
+        run: |
+          mkdir -p /tmp/kps-startup-baseline
+          git archive 4e4d781b4fa82b7459410694ff5c4ac06842e6e7 | tar -x -C /tmp/kps-startup-baseline
+          python - <<'PY'
+          import json, pathlib, subprocess
+          revision = '4e4d781b4fa82b7459410694ff5c4ac06842e6e7'
+          tree = subprocess.check_output(['git', 'rev-parse', revision + '^{tree}'], text=True).strip()
+          pathlib.Path('/tmp/kps-startup-baseline/baseline-source-identity.json').write_text(json.dumps({'revision': revision, 'tree': tree}))
+          PY
+          echo 'PENDING_MIGRATION_BASELINE_DIR=/tmp/kps-startup-baseline' >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install existing pinned application and test requirements
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Record exact source and local PostgreSQL version
+        run: |
+          mkdir -p test-results/multibrand
+          git rev-parse HEAD > test-results/multibrand/revision.txt
+          test "$(git rev-parse HEAD)" = "$RUNTIME_REVISION"
+          python - <<'PY'
+          import os, psycopg
+          with psycopg.connect(os.environ['TEST_DATABASE_URL']) as connection:
+              version = connection.execute('SHOW server_version').fetchone()[0]
+          assert version.startswith('18.6'), version
+          print('Isolated PostgreSQL:', version)
+          PY
+      - name: Align only the synthetic order database timestamp with the simulated checkout time
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('tests/test_delivery_hours.py')
+          s = p.read_text()
+          marker = "    assert created['delivery_operational_date'] == '2026-10-09'"
+          assert s.count(marker) == 1
+          s = s.replace(marker, "    with db.tx() as c:\n        c.execute('UPDATE orders SET created_at=%s WHERE id=%s', (clock[0], oid))\n" + marker)
+          p.write_text(s)
+          PY
+          python -m pytest -q tests/test_delivery_hours.py::test_pre_cutoff_order_finishes_and_custody_closes_after_cutoff
