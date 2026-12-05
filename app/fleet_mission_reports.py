@@ -365,7 +365,8 @@ def make_pdf(rows, group, day):
             art = ASSETS / "fleet-models" / f"{car_rows[0].get('art')}.jpg"
             if art.is_file():
                 table_rows[first][-1] = Image(str(art), width=95, height=40, kind="proportional")
-        table = Table(table_rows, colWidths=widths, style=TableStyle(styles))
+        # The sheet grows to fit every row, including merged vehicle cells.
+        table = Table(table_rows, colWidths=widths, style=TableStyle(styles), longTableOptimize=False)
         _, height = table.wrap(w - 50, h)
         h = max(h, height + 220)
         pdf.setPageSize((w, h))
