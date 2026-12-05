@@ -573,8 +573,11 @@ def recipient(c, brand):
 
 def tick():
     now = service_hours.now_riyadh()
-    # Before the next release time, retry the most recently due report.
-    day = now.date() - timedelta(days=2 if (now.hour, now.minute) < (7, 50) else 1)
+    day = now.date() - timedelta(days=1)
+    if (now.hour, now.minute) < (7, 50):
+        day -= timedelta(days=1)
+        if os.getenv("FLEET_DAILY_RECOVERY_DAY") != day.isoformat():
+            return
     for brand in mission_policy.config():
         with db.tx() as c:
             if not c.execute(
