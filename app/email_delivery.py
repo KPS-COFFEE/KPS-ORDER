@@ -81,6 +81,7 @@ def _payload(row):
 def _send(row):
     payload = _payload(row)
     sender = normalize_email(os.environ['EMAIL_FROM'])
+    copy_to = payload.get('cc') if row['kind'] == 'fleet_daily' else None
     if os.getenv('EMAIL_PROVIDER') == 'resend':
         # Fixed authoritative API URL; configuration never supplies arbitrary fetch URLs.
         with httpx.Client(timeout=15, follow_redirects=False) as client:
@@ -88,7 +89,7 @@ def _send(row):
                 headers={'Authorization':'Bearer '+os.environ['RESEND_API_KEY'],
                          'Idempotency-Key':row['id']},
                 json={'from':sender,'to':[row['recipient']], 'subject':payload['subject'],
-                      'text':payload['text'], **({'attachments':payload['attachments']} if row['kind']=='fleet_daily' else {}), **({'html':payload['html']} if payload.get('html') else {})})
+                      'text':payload['text'], **({'cc':[normalize_email(copy_to)]} if copy_to else {}), **({'attachments':payload['attachments']} if row['kind']=='fleet_daily' else {}), **({'html':payload['html']} if payload.get('html') else {})})
         if not 200 <= result.status_code < 300:
             raise RuntimeError('EMAIL_PROVIDER_REJECTED')
         reference = result.json().get('id')
@@ -103,6 +104,8 @@ def _send(row):
         raise RuntimeError('SMTP_SSL_PORT_REQUIRED')
     message = EmailMessage()
     message['From'],message['To'],message['Subject'] = sender,row['recipient'],payload['subject']
+    if copy_to:
+        message['Cc'] = normalize_email(copy_to)
     message['Message-ID'] = '<'+row['id']+'@'+sender.split('@')[1]+'>'
     message.set_content(payload['text'])
     if payload.get('html'):

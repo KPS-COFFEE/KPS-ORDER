@@ -4,6 +4,7 @@ import asyncio
 import base64
 import io
 import logging
+import os
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -572,9 +573,8 @@ def recipient(c, brand):
 
 def tick():
     now = service_hours.now_riyadh()
-    if (now.hour, now.minute) < (7, 50):
-        return
-    day = now.date() - timedelta(days=1)
+    # Before the next release time, retry the most recently due report.
+    day = now.date() - timedelta(days=2 if (now.hour, now.minute) < (7, 50) else 1)
     for brand in mission_policy.config():
         with db.tx() as c:
             if not c.execute(
@@ -612,6 +612,7 @@ def tick():
                     kind="fleet_daily",
                     dedupe_key="fleet-morning:" + str(day),
                     payload=dict(
+                        cc=os.getenv('FLEET_DAILY_COPY_EMAIL') or None,
                         subject=f"تقرير السيارات اليومي - {DAYS[day.weekday()]} {day}",
                         text="مرفق تقرير أوامر حركة السيارات وتقرير شفتات توصيل الطلبات.",
                         attachments=attachments,
@@ -621,6 +622,8 @@ def tick():
                     "UPDATE fleet_morning_reports SET mail_id=%s WHERE brand_id=%s AND day=%s",
                     (mail, brand, day),
                 )
+                if mail:
+                    logging.getLogger("kps_order").info("fleet_daily_queued day=%s brand=%s", day, brand)
 
 
 async def poll_loop():
