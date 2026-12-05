@@ -163,6 +163,8 @@ def dispatch_once(limit=10):
                 conn.execute("UPDATE email_outbox SET status='provider_accepted',provider_reference=%s,last_error=NULL,lease_until=NULL,updated_at=now() WHERE id=%s AND status='sending'",(reference,row['id']))
                 conn.execute('UPDATE email_webhook_events SET brand_id=%s WHERE provider_reference=%s AND brand_id IS NULL',(row['brand_id'],reference))
                 _apply_delivery_events(conn,reference)
+            if row['kind'] == 'fleet_daily':
+                logging.getLogger('kps_order').info('fleet_daily_provider_accepted brand=%s', row['brand_id'])
             accepted += 1
         except Exception as exc:
             # Provider bodies can contain addresses/secrets. Persist only controlled type codes.
