@@ -7,7 +7,10 @@ async function refreshInterviewLink(){
  interviewLink.hidden=true;
  if(logoutButton.hidden)return;
  try{
-  const response=await fetch('/api/interviews/access',{cache:'no-store'});
+  const params=new URLSearchParams(location.search);
+  const morning=params.get('delivery_period')==='morning' && params.get('morning_trial')!=='1';
+  const headers=morning?{'X-Delivery-Period':'morning'}:{};
+  const response=await fetch('/api/interviews/access',{cache:'no-store',headers});
   const data=await response.json();
   if(check!==accessCheck)return;
   interviewLink.hidden=!data.allowed;
