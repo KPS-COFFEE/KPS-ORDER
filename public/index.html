@@ -9,7 +9,7 @@
   <script src="/assets/appearance.js?v=1"></script>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/assets/appearance.css?v=1">
-  <link rel="stylesheet" href="/customer.css?v=20261107-mobile-ux1">
+  <link rel="stylesheet" href="/customer.css?v=20261210-menu-first">
   <link rel="stylesheet" href="/assets/customer-entry.css?v=20261022-auto-location">
   <link rel="stylesheet" href="/assets/customer-map.css?v=20261020">
   <script defer src="/assets/customer-map.js?v=20261021-precision-20261020"></script>
@@ -21,7 +21,7 @@
   <!-- KPS_CONTACT_END -->
   <script defer src="/assets/customer-extras.js?v=1"></script>
   <script defer src="/assets/menu-variants.js?v=1"></script>
-  <script defer src="/customer.js?v=20261119-winter-tab-third"></script>
+  <script defer src="/customer.js?v=20261210-menu-first"></script>
   <script defer src="/assets/car-color.js?v=1"></script>
   <link rel="stylesheet" href="/assets/saudi-plate.css?v=1">
   <script defer src="/assets/saudi-plate.js?v=1"></script>
@@ -70,7 +70,21 @@
   </section>
   <div id="site-notice" class="notice" role="status" hidden></div>
   <section id="customer-entry" class="panel customer-entry" hidden aria-labelledby="entry-title"></section>
-  <section class="service-panel panel" aria-labelledby="service-title">
+  <template id="kps-service-template">
+    <details id="kps-service-options" class="kps-service-options">
+      <summary id="kps-service-toggle">
+        <span aria-hidden="true" class="kps-location-symbol">
+          <svg viewBox="0 0 24 24" focusable="false"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+        </span>
+        <span id="kps-service-label"></span>
+        <span id="kps-service-summary" dir="auto"></span>
+      </summary>
+      <details id="kps-other-location"><summary data-i18n="kps_another_location">التوصيل لمكان آخر</summary></details>
+      <details id="kps-branch-options"><summary data-i18n="kps_choose_branch_manually">اختيار الفرع يدويًا</summary></details>
+      <button id="kps-service-done" type="button" class="button primary"></button>
+    </details>
+  </template>
+  <section class="service-panel panel" aria-labelledby="service-title" hidden>
     <div class="section-heading"><div><span class="eyebrow" data-i18n="before_you_choose">قبل أن تختار</span><h2 id="service-title" data-i18n="how_would_you_like_to_receive_your_order">كيف تستلم طلبك؟</h2></div><div class="branch-summary-actions"><span id="branch-summary" class="muted" data-i18n="choose_a_branch_to_check_availability">حدد الفرع للتحقق من الإتاحة</span><a id="branch-directions" class="button quiet" target="_blank" rel="noopener noreferrer" hidden data-i18n="directions_to_branch">الاتجاهات إلى الفرع</a></div></div>
     <div class="service-form">
       <fieldset class="service-options"><legend class="sr-only" data-i18n="service_type">نوع الخدمة</legend><label class="choice" hidden><input type="radio" name="service" disabled value="delivery"><span><b data-i18n="delivery_2">توصيل</b><small data-i18n="to_your_location">إلى موقعك</small></span></label><label class="choice" hidden><input type="radio" name="service" disabled value="pickup" checked><span><b data-i18n="branch_pickup">استلام من الفرع</b><small data-i18n="ready_before_you_arrive">جهز طلبك قبل الوصول</small></span></label><label class="choice" hidden><input type="radio" name="service" disabled value="car"><span><b data-i18n="car_pickup">استلام بالسيارة</b><small data-i18n="at_participating_branches">في الفروع المتاحة</small></span></label></fieldset>
@@ -92,7 +106,7 @@
     <aside id="basket" tabindex="-1" class="basket panel" aria-labelledby="basket-title">
       <div class="section-heading"><h2 id="basket-title" data-i18n="your_basket">سلتك</h2><span id="basket-count" class="pill" data-i18n="0_items">0 أصناف</span></div>
       <div id="cart-lines" class="cart-lines"><div class="empty-state"><span class="empty-symbol" aria-hidden="true">＋</span><h3 data-i18n="start_with_your_favorite">ابدأ باختيارك المفضل</h3><p data-i18n="items_you_add_will_appear_here">الأصناف التي تضيفها ستظهر هنا.</p></div></div>
-      <div id="basket-details" hidden><label id="saved-address-field" class="field" hidden><span data-i18n="saved_addresses">عناويني المحفوظة</span><select id="saved-address"><option value="" data-i18n="choose_address">اختر عنوانًا</option></select></label><label class="field"><span data-i18n="recipient_name">اسم المستلم</span><input id="customer-name" maxlength="100" autocomplete="name" placeholder="اسمك لاستلام الطلب" data-i18n-placeholder="name_for_collecting_your_order"></label><label class="field"><span data-i18n="contact_number">رقم الاتصال </span><span id="customer-phone-status" class="muted">غير موثق</span><input id="customer-phone" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" maxlength="20" placeholder="05xxxxxxxx"></label><label class="field"><span data-i18n="order_notes">ملاحظات على الطلب </span><span class="muted" data-i18n="optional">اختياري</span><textarea id="order-notes" rows="2" maxlength="1000" placeholder="أضف أي ملاحظة مهمة للتجهيز" data-i18n-placeholder="add_a_preparation_note"></textarea></label><fieldset class="payment-options"><legend data-i18n="pay_on_arrival">الدفع عند الاستلام</legend><label><input type="radio" name="payment" value="cash" checked><span data-i18n="cash"> كاش</span></label><label><input type="radio" name="payment" value="card"><span data-i18n="card"> شبكة</span></label><label><input type="radio" name="payment" value="split"><span data-i18n="cash_and_card">كاش وشبكة</span></label></fieldset><p id="online-payment-notice" class="small muted" hidden></p><p id="arrival-payment-notice" class="small muted" data-i18n="card_payment_is_collected_on_arrival_do_not_enter_card_details_he">اختيار الشبكة للدفع عند الاستلام. لا تُدخل بيانات بطاقتك هنا.</p><button id="basket-service" class="button secondary full" type="button" hidden></button><div id="quote-summary" class="quote-summary" aria-live="polite" aria-atomic="true"></div><div id="basket-error" class="notice error" role="alert" tabindex="-1" hidden></div><button id="checkout-button" class="button primary full" type="button" data-i18n="review_and_confirm_order">مراجعة وتأكيد الطلب</button><p class="small muted basket-footnote" data-i18n="verified_checkout_notice">نتحقق من جوالك مرة واحدة لتسهيل طلباتك القادمة لمدة 30 يومًا. لا تحتاج كلمة مرور.</p></div>
+      <div id="basket-details" hidden><label id="saved-address-field" class="field" hidden><span data-i18n="saved_addresses">عناويني المحفوظة</span><select id="saved-address"><option value="" data-i18n="choose_address">اختر عنوانًا</option></select></label><label id="kps-order-for-label" class="kps-order-for" hidden><input id="kps-order-for-another" type="checkbox"><span data-i18n="kps_for_another">أطلب لشخص آخر</span></label><label class="field"><span data-i18n="recipient_name">اسم المستلم</span><input id="customer-name" maxlength="100" autocomplete="name" placeholder="اسمك لاستلام الطلب" data-i18n-placeholder="name_for_collecting_your_order"></label><label class="field"><span data-i18n="contact_number">رقم الاتصال </span><span id="customer-phone-status" class="muted">غير موثق</span><input id="customer-phone" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" maxlength="20" placeholder="05xxxxxxxx"></label><label class="field"><span data-i18n="order_notes">ملاحظات على الطلب </span><span class="muted" data-i18n="optional">اختياري</span><textarea id="order-notes" rows="2" maxlength="1000" placeholder="أضف أي ملاحظة مهمة للتجهيز" data-i18n-placeholder="add_a_preparation_note"></textarea></label><fieldset class="payment-options"><legend data-i18n="pay_on_arrival">الدفع عند الاستلام</legend><label><input type="radio" name="payment" value="cash" checked><span data-i18n="cash"> كاش</span></label><label><input type="radio" name="payment" value="card"><span data-i18n="card"> شبكة</span></label><label><input type="radio" name="payment" value="split"><span data-i18n="cash_and_card">كاش وشبكة</span></label></fieldset><p id="online-payment-notice" class="small muted" hidden></p><p id="arrival-payment-notice" class="small muted" data-i18n="card_payment_is_collected_on_arrival_do_not_enter_card_details_he">اختيار الشبكة للدفع عند الاستلام. لا تُدخل بيانات بطاقتك هنا.</p><button id="basket-service" class="button secondary full" type="button" hidden></button><div id="quote-summary" class="quote-summary" aria-live="polite" aria-atomic="true"></div><div id="basket-error" class="notice error" role="alert" tabindex="-1" hidden></div><button id="checkout-button" class="button primary full" type="button" data-i18n="review_and_confirm_order">مراجعة وتأكيد الطلب</button><p class="small muted basket-footnote" data-i18n="verified_checkout_notice">نتحقق من جوالك مرة واحدة لتسهيل طلباتك القادمة لمدة 30 يومًا. لا تحتاج كلمة مرور.</p></div>
     </aside>
   </div>
 </main>

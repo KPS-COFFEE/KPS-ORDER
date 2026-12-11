@@ -160,3 +160,39 @@ html[data-storefront-brand="enbishan"] .enbishan-product-description{display:blo
 @media(max-width:550px){
   .customer-order-actions .button{flex:1 1 125px;min-height:44px}
 }
+
+/* Keep the customer’s delivery controls within reach while browsing the KPS menu. */
+.kps-menu-first .banner-area:has(.kps-menu-intro){margin:0}
+.kps-service-options{margin:0 0 20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+.kps-service-options summary{cursor:pointer}
+#kps-service-toggle{display:flex;align-items:center;gap:10px;padding:10px 15px;min-height:50px;line-height:1.5;list-style:none;font-weight:700;border-radius:inherit}
+#kps-service-toggle::-webkit-details-marker{display:none}
+#kps-service-toggle::after{content:"";flex:none;margin-inline-start:auto;border:solid currentColor;border-width:0 2px 2px 0;width:7px;height:7px;transform:rotate(45deg)}
+.kps-service-options[open]>#kps-service-toggle::after{transform:rotate(225deg)}
+.kps-location-symbol{display:grid;place-items:center;background:var(--accent-soft);width:32px;height:32px;border-radius:50%;flex:none}
+.kps-location-symbol svg{width:21px;height:21px;fill:none;stroke:var(--ink);stroke-width:1.8}
+#kps-service-summary{font-size:.84em;font-weight:400;color:var(--muted);min-width:0;overflow-wrap:anywhere}
+.kps-service-options .service-panel{display:grid;gap:14px;margin:0;padding:14px;border:0;border-top:1px solid var(--line);border-radius:0 0 var(--radius) var(--radius);box-shadow:none}
+.kps-service-options .service-panel>.section-heading{margin:0}
+.kps-service-options .section-heading>div:first-child,.kps-service-options .branch-summary-actions>#branch-summary{display:none}
+.kps-service-options .section-heading:not(:has(#branch-directions:not([hidden]))){display:none}
+.kps-service-options .service-form{display:block}
+.kps-service-options.delivery-only .service-form{display:none}
+.kps-service-options .branch-location-tools{margin:0;padding:0;border:0}
+.kps-service-options #location-state:empty,.kps-service-options.awaiting-branch #service-notice:not(.status):not(.error){display:none}
+.kps-service-options #kps-other-location>summary,.kps-service-options #kps-branch-options>summary{width:fit-content;min-height:44px;padding:8px 0;font-weight:600;color:var(--ink)}
+.kps-service-options #locate-button{background:var(--accent-soft);border-color:var(--line);color:var(--ink)}
+.kps-service-options #kps-other-location-methods{margin-bottom:6px}
+.kps-service-options #kps-service-done{justify-self:start;min-height:44px}
+.kps-service-options #nearest-panel,.kps-service-options #location-fields{margin:0}
+.kps-service-options #nearest-panel .nearest-branches:empty,.kps-service-options #nearest-panel #nearest-state:empty{display:none}
+.kps-menu-first .menu-heading .eyebrow{display:none}
+@media(max-width:550px){
+  .kps-service-options{margin-bottom:12px}
+  #kps-service-toggle{gap:8px;padding:8px 12px}
+  .kps-menu-first .menu-heading{gap:8px;margin:0 0 8px}
+  .kps-menu-first .category-tabs{margin-bottom:10px}
+}
+
+.kps-order-for:not([hidden]){display:flex;align-items:center;gap:.5rem;min-height:44px;cursor:pointer}
+.kps-order-for input{width:1.15rem;height:1.15rem;accent-color:var(--accent)}

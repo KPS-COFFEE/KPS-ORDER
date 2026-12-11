@@ -92,7 +92,7 @@ _PUBLIC_BRAND_ROUTES = frozenset({
     '/api/customer-map/config', '/api/customer/legal', '/api/experience/public',
     '/api/identity/staff/login-policy', '/privacy', '/terms', '/refunds',
     '/api/auth/otp/request', '/api/identity/guest', '/api/identity/email/request',
-    '/api/quote', '/api/orders', '/api/branches/nearest',
+    '/api/quote', '/api/customer/delivery-price', '/api/orders', '/api/branches/nearest',
 })
 
 
