@@ -12,6 +12,7 @@ class Element{
   append(...children){this.children.push(...children);}
   replaceChildren(...children){this.children=children;}
   querySelector(){return this.paragraph||(this.paragraph=new Element());}
+  closest(){return null;}
   focus(){}
 }
 function harness({brand='enbishan',language='ar',session={},phoneRequired=false,smsAvailable=false}={}){
