@@ -199,6 +199,8 @@ def test_final_real_browser_stale_cart_mapping_one_image_and_required_type(live_
             page.set_viewport_size({'width': width, 'height': 900})
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             page.screenshot(path=str(artifacts / f'final-khaliya-single-card-{width}.png'))
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options > summary').click()
+        if not page.locator('#kps-branch-options').evaluate('e=>e.open'): page.locator('#kps-branch-options > summary').click()
         page.locator('#branch-select').select_option('kps-branch-2')
         page.get_by_role('button', name='تفاصيل الخلية', exact=True).click()
         expect(page.locator('#product-options select')).to_have_value('')

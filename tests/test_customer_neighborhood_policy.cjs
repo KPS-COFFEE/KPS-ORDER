@@ -1,8 +1,8 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const source=fs.readFileSync('public/customer.js','utf8');
-const queue=source.split('\n').find(line=>line.includes('function queueQuote()'));
+const queue=source.slice(source.indexOf('  function queueQuote('),source.indexOf('  let quoteInFlight='));
 function setup(service,neighborhood){const fields={neighborhood:{value:neighborhood},'customer-name':{value:'Synthetic customer'}};
-  const calls=[];const ctx={state:{service,location:{lat:28,lng:45},branchId:'b1',cart:[{}],session:{user:null},quoteRevision:0},
+  const calls=[];const ctx={requestedBrandId:'enbishan',state:{service,location:{lat:28,lng:45},branchId:'b1',cart:[{}],session:{user:null},quoteRevision:0},
     mapLink:{pending:false},$:(id)=>fields[id]||(fields[id]={value:''}),t:s=>s,persistLocationDraft(){},
     renderQuote(){},refreshQuote(){},clearTimeout(){},setTimeout(){calls.push('quote');return 1;}};
   vm.createContext(ctx);vm.runInContext(queue,ctx);ctx.queueQuote();return {ctx,calls};}

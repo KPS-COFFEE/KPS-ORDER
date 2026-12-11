@@ -18,7 +18,10 @@ def test_explicit_pickup_transfer_preserves_basket(live_app,chromium_browser,ser
     try:
         page.goto('/')
         if language=='en':page.locator('#customer-language').click()
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options > summary').click()
         page.locator(f'input[name=service][value={service}]').check()
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options > summary').click()
+        if not page.locator('#kps-branch-options').evaluate('e=>e.open'): page.locator('#kps-branch-options > summary').click()
         page.locator('#branch-select').select_option('kps-branch-1')
         card=page.locator('.product-card[data-product-id="kps-33"]')
         expect(card.locator('.product-add-button')).to_be_disabled()
