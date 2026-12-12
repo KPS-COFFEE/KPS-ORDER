@@ -20,6 +20,8 @@ function context(cart){
   vm.createContext(ctx);
   vm.runInContext(extract('  function restoreDraft() {','  function syncMobileBasket()'),ctx);
   vm.runInContext(extract('  function productFor(','  function linePrice('),ctx);
+  vm.runInContext(source.split('\n').find(line=>line.startsWith('  function entryVerified()')),ctx);
+  vm.runInContext(extract('  function deliveryAccountName()', '  function syncDeliveryName()'),ctx);
   vm.runInContext(source.split('\n').find(line=>line.startsWith('  function orderBody(')),ctx);
   vm.runInContext(extract('  async function loadBranchCatalog() {','  const motionPreference='),ctx);
   vm.runInContext(extract('  async function prepareReorder(id){','  function bindEvents() {'),ctx);

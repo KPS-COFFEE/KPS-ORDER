@@ -143,6 +143,9 @@ def test_public_menu_optional_early_login_and_verified_checkout(static_customer,
             expect(page.locator('#otp-verify-form')).to_be_visible()
             page.locator('#otp-code').fill('1234')
             page.locator('#verify-otp').click()
+        expect(page.locator('#kps-order-for-another')).to_have_count(0)
+        expect(page.locator('#customer-name')).not_to_be_editable()
+        expect(page.locator('#customer-name')).to_have_value(user['display_name'])
         expect(page.locator('#confirm-dialog .first-order-gift')).to_be_visible()
         expect(page.locator('#confirm-dialog .first-order-gift')).to_contain_text('قهوة اليوم')
         expect(page.locator('#confirm-dialog .first-order-gift')).to_contain_text('كوكيز')
@@ -208,7 +211,21 @@ def test_guest_browsing_hides_optional_form_preserves_details_and_requires_otp(s
         if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-toggle').click()
         if not page.locator('#kps-other-location').evaluate('e=>e.open'): page.locator('#kps-other-location > summary').click()
         page.locator('#manual-location-button').click();page.locator('#manual-location details summary').click()
+        closed={**branch,'name':'الخفجي - العزيزية','covered':True,'available':False,
+                'code':'DELIVERY_CLOSED','delivery_schedule':{'next_open_at':'2026-12-12T16:00:00+03:00'}}
+        page.clock.set_fixed_time('2026-12-12T15:18:00+03:00')
+        page.route('**/api/branches/nearest',lambda route:route.fulfill(json={
+            'branches':[],'excluded':[closed,{**closed,'id':'other','name':'خارج النطاق','covered':False}]}))
         page.locator('#latitude').fill('28.4');page.locator('#longitude').fill('45.9');page.locator('#save-location').click()
+        expect(page.locator('#nearest-branches')).to_contain_text('الخفجي - العزيزية')
+        expect(page.locator('#nearest-branches')).to_contain_text('اليوم' if lang=='ar' else 'today')
+        expect(page.locator('#nearest-branches')).not_to_contain_text('خارج النطاق')
+        expect(page.locator('#nearest-branches .nearest-branch-card button')).to_have_count(0)
+        assert any(v in page.locator('#nearest-branches').inner_text() for v in ('4:00','٤:٠٠'))
+        expect(page.locator('#branch-select')).to_have_value('')
+        page.unroute('**/api/branches/nearest')
+        page.locator('#nearest-branches button').click()
+
         expect(page.locator('#nearest-branches button')).to_have_count(1)
         page.locator('.product-add-button').first.click()
         # The availability request completes asynchronously. Wait until the
