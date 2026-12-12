@@ -63,7 +63,7 @@ def test_browsing_guest_cannot_confirm_until_sms_is_verified(static_customer,lan
         expect(page.locator('input[name=service][value=pickup]')).to_be_hidden()
         expect(page.locator('input[name=service][value=car]')).to_be_hidden()
         assert page.locator('#banner-content h1').inner_text()==('اطلب مباشرة من عنبيشن' if lang=='ar' else 'Order directly from عنبيشن')
-        page.locator('.product-add-button').click();page.locator('#product-add').click();page.locator('#header-cart').click()
+        page.locator('.product-image-button').click();page.locator('#product-add').click();page.locator('#header-cart').click()
         expect(page.locator('#enbishan-basket-dialog')).to_be_visible()
         expect(page.locator('#customer-name')).to_be_hidden()
         page.locator('#enbishan-continue').click();page.locator('#customer-name').fill('Synthetic Guest');page.locator('#customer-phone').fill('0500000000')

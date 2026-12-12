@@ -19,7 +19,8 @@ def test_photo_taps_quantity_required_choices_and_neighborhood(static_customer, 
              'category': 'اختبار', 'price_halalas': 1000, 'source_verified': True, 'available': True, 'option_groups': []}
     variant = {**plain, 'id': 'synthetic-options', 'name': 'صنف اختبار بخيار', 'name_en': 'Synthetic options',
                'option_groups': [{'code': 'FLAVOUR', 'required': True, 'name': 'النكهة', 'name_en': 'Flavour',
-                                  'values': [{'code': 'A', 'name': 'خيار أ', 'name_en': 'Option A', 'price_delta_halalas': 0}]}]}
+                                  'values': [{'code': 'A', 'name': 'خيار أ', 'name_en': 'Option A', 'price_delta_halalas': 0},
+                                             {'code': 'B', 'name': 'خيار ب', 'name_en': 'Option B', 'price_delta_halalas': 0}]}]}
     errors, requests = [], []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -49,13 +50,22 @@ def test_photo_taps_quantity_required_choices_and_neighborhood(static_customer, 
         if brand == 'enbishan':
             page.locator('input[name=service][value=pickup]').check()
             page.locator('#enbishan-location-button').click()
+        else:
+            page.locator('#kps-service-toggle').click()
+            page.locator('input[name=service][value=pickup]').check()
+            page.locator('#kps-branch-options > summary').click()
         page.locator('#branch-select').select_option('synthetic-branch')
         if brand == 'enbishan':
             page.locator('#enbishan-location-done').click()
         plain_card = page.locator('[data-product-id=synthetic-plain]')
         expect(plain_card.locator('.product-add-button')).to_be_enabled()
-        # Dispatch a burst on the same real image button: re-rendering cannot lose taps.
-        plain_card.locator('.product-image-button').evaluate('(button)=>{for(let i=0;i<7;i++)button.click();}')
+        plain_card.locator('.product-image-button').click()
+        expect(page.locator('#product-dialog')).to_be_visible()
+        expect(page.locator('#product-price')).to_contain_text('١٠' if lang=='ar' else '10')
+        page.keyboard.press('Escape')
+        expect(plain_card.locator('.product-card-quantity')).to_have_text('٠' if lang=='ar' else '0')
+        # A burst on the add button must preserve every tap.
+        plain_card.locator('.product-add-button').evaluate('(button)=>{for(let i=0;i<7;i++)button.click();}')
         expect(page.locator('#product-dialog')).not_to_be_visible()
         expect(plain_card.locator('.product-card-quantity')).to_have_text('٧' if lang == 'ar' else '7')
         plain_card.locator('.product-minus-button').click()
