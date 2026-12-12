@@ -787,8 +787,13 @@
     $('header-cart').setAttribute('aria-haspopup','dialog');
     $('header-cart').setAttribute('aria-controls','enbishan-basket-dialog');
     const location=dialog('enbishan-location-dialog','enbishan-location-title','choose_or_change_branch');location.body.append(servicePanel);
+    const form=servicePanel.querySelector('.service-form');
+    form.before(servicePanel.querySelector('.branch-location-tools'),$('nearest-panel'));
     const done=translated('button','button primary full','enbishan-location-done','save_entered_location');done.type='button';done.addEventListener('click',()=>{
       if(state.service==='delivery'&&!state.location){text('location-state',t('set_your_delivery_location_to_check_coverage_and_fees'));return;}
+      if(state.service==='delivery'&&(state.nearest.pending||!state.nearest.branches.some(b=>b.id===state.branchId))){
+        $('nearest-panel').scrollIntoView({block:'nearest'});return;
+      }
       if(!state.branchId){text('service-notice',t('choose_a_branch_to_check_your_order'));return;}
       closeDialog('enbishan-location-dialog');renderEnbishanJourney();queueQuote();
     });location.body.append(done);
@@ -823,8 +828,14 @@
     const checkout=!!state.enbishanCheckout,hasItems=!!state.cart.length;
     $('enbishan-basket-dialog').classList.toggle('enbishan-checkout',checkout);
     text('enbishan-basket-title',t(checkout?'review_order':'your_basket'));
-    text('enbishan-location-button',branch()?`${serviceName(state.service)} · ${sourceText(branch())}`:t('choose_or_change_branch'));
-    text('enbishan-checkout-location',branch()?`${serviceName(state.service)} · ${sourceText(branch())}`:t('choose_or_change_branch'));
+    const delivery=state.service==='delivery';
+    const prompt=delivery?entryText('حدّد موقع التوصيل','Set delivery location'):t('choose_or_change_branch');
+    const selected=branch()&&(!delivery||state.location&&state.nearest.branches.some(b=>b.id===state.branchId));
+    const summary=selected?serviceName(state.service)+' · '+sourceText(branch()):prompt;
+    text('enbishan-location-button',summary);
+    text('enbishan-checkout-location',summary);
+    text('enbishan-location-title',delivery?entryText('موقع التوصيل','Delivery location'):t('choose_or_change_branch'));
+    $('enbishan-location-dialog').classList.toggle('delivery-mode',delivery);
     text('enbishan-continue',t('review_and_confirm_order'));
     $('enbishan-continue').hidden=checkout||!hasItems;$('enbishan-continue').disabled=!catalogReady();
     $('enbishan-basket-back').hidden=!checkout||!hasItems;
@@ -855,7 +866,8 @@
     if(!$('customer-name').value.trim()){
       showError('basket-error',t('enter_the_recipient_s_name_to_review_your_order'));$('customer-name').focus();return;
     }
-    if(!state.branchId||(state.service==='delivery'&&!state.location)){showEnbishanLocation();return;}
+    if(!state.branchId||(state.service==='delivery'&&(!state.location||state.nearest.pending||
+      !state.nearest.branches.some(b=>b.id===state.branchId)))){showEnbishanLocation();return;}
     if(state.service==='delivery'&&!$('neighborhood').value.trim()){
       showError('basket-error',t('enter_a_clear_delivery_neighborhood_name'));$('neighborhood').focus();return;
     }
@@ -1281,7 +1293,7 @@
       :entryText('يبدأ التوصيل '+when,'Delivery starts '+when);
   }
   function renderClosedDeliveryBranches(list,nearest){
-    if(!kpsDeliveryLocation())return;
+    if(state.service!=='delivery'||!state.location)return;
     const closed=nearest.excluded.filter(b=>b.code==='DELIVERY_CLOSED'&&b.covered===true&&
       b.location_verified===true&&matchesBranchCity(b)&&b.delivery_schedule?.next_open_at&&
       Number.isFinite(Date.parse(b.delivery_schedule.next_open_at)));
@@ -1437,6 +1449,8 @@
       .includes(selected?.services?.[input.value]?.code);
   };
   const visible=inputs.filter(permitted);
+  if(requestedBrandId==='enbishan')$('enbishan-service-card')?.classList.toggle('delivery-only',
+    visible.length===1&&visible[0].value==='delivery');
   const switched=visible.length>0&&!visible.some(input=>input.value===state.service);
   if(switched){
     // A delivery-only branch must never leave a hidden pickup option selected.
@@ -1561,14 +1575,14 @@
   }
   function renderCategories() { const tabs = $('categories'); tabs.replaceChildren(); const categories = [...new Set(state.products.map((p) => menuSection(p)).filter(Boolean))];if(requestedBrandId==='kps'){const winter=categories.indexOf('❄️ المشروبات الشتوية');if(winter>=0){categories.splice(winter,1);const arrivals=categories.indexOf('✨ جديدنا');categories.splice(arrivals>=0?arrivals+1:0,0,'❄️ المشروبات الشتوية');}}if(requestedBrandId==='enbishan')categories.sort((a,b)=>(enbishanSections.indexOf(a)<0?99:enbishanSections.indexOf(a))-(enbishanSections.indexOf(b)<0?99:enbishanSections.indexOf(b))); for (const category of ['', ...categories]) { const button = node('button','category-tab',(category?menuSectionLabel(category):t("full_menu"))); button.type='button'; button.setAttribute('aria-current', String(state.category === category)); button.addEventListener('click', () => { state.category = category; renderCategories(); renderProducts(); }); tabs.append(button); } }
   function renderFirstGift(container){
-    const gift=state.quote?.first_order_gift;if(!gift||['inactive','not_applicable'].includes(gift.status))return;
+    const gift=state.quote?.first_order_gift;if(!gift||['inactive','not_applicable','expired'].includes(gift.status))return;
     const card=node('section','notice first-order-gift');card.setAttribute('aria-live','polite');
     if(gift.status==='eligible'){
       card.append(node('strong','',entryText('هديتك مع هذا الطلب','Your gift with this order')));
       for(const item of gift.items||[])card.append(node('p','',sourceText(item)+' · '+entryText('مجانًا','Free')));
       card.append(node('small','',entryText('مرة واحدة لكل جوال موثق، مع استيفاء الحد الأدنى.','Once per verified mobile, with the approved minimum.')));
     }else{
-      const copy={expired:['انتهى العرض.','This offer has ended.'],claimed:['سبق لك الاستفادة من هدية أول طلب.','You have already received your first-order gift.'],scheduled:['العرض لم يبدأ بعد.','The offer has not started yet.'],verification_required:['تحقق من جوالك لمعرفة استحقاق الهدية.','Verify your mobile to check gift eligibility.'],unavailable:['الهدية غير متاحة في هذا الفرع حاليًا.','The gift is currently unavailable at this branch.'],minimum_unconfigured:['العرض غير متاح لهذا الفرع حاليًا.','The offer is currently unavailable at this branch.'],minimum_not_met:['أكمل الحد الأدنى من الأصناف المدفوعة لاستحقاق الهدية.','Reach the paid-item minimum to qualify for the gift.']}[gift.status];
+      const copy={claimed:['سبق لك الاستفادة من هدية أول طلب.','You have already received your first-order gift.'],scheduled:['العرض لم يبدأ بعد.','The offer has not started yet.'],verification_required:['تحقق من جوالك لمعرفة استحقاق الهدية.','Verify your mobile to check gift eligibility.'],unavailable:['الهدية غير متاحة في هذا الفرع حاليًا.','The gift is currently unavailable at this branch.'],minimum_unconfigured:['العرض غير متاح لهذا الفرع حاليًا.','The offer is currently unavailable at this branch.'],minimum_not_met:['أكمل الحد الأدنى من الأصناف المدفوعة لاستحقاق الهدية.','Reach the paid-item minimum to qualify for the gift.']}[gift.status];
       if(!copy)return;card.append(node('p','',entryText(...copy)));
     }
     container.append(card);
@@ -1667,7 +1681,7 @@
     const repeat = $('kps-repeat');
     if (repeat) repeat.hidden = !entryVerified() || count > 0;
     if (!count) { const empty=node('div','empty-state'); empty.append(node('span','empty-symbol','＋'),node('h3','',t("start_with_your_favorite")),node('p','',t("items_you_add_will_appear_here"))); container.append(empty); }
-    for (const line of state.cart) { const product=productFor(line); const row=node('div','cart-line'); if(product?.brand_id==='enbishan'){const selectedImage=(product.variant_images||[]).find(v=>Object.entries(v.options||{}).every(([code,value])=>line.options?.[code]===value));const url=safeImage(selectedImage?.image_url||product.image_url);if(url){const image=node('img','enbishan-cart-image');image.src=url;image.alt=cartLineName(product,line.options);image.loading='lazy';row.append(image);}} const title=node('div','cart-line-title'); title.append(node('span','',cartLineName(product,line.options)),node('span','money',money(linePrice(line)*line.quantity))); row.append(title); const label=optionLabel(product || {},line.options); if(label&&!isKhaliya(product||{})) row.append(node('small','',label)); if(line.restoredName)row.append(node('small','',t("previously_saved_item_0_type_and_quantity_retained",{"0":()=>(line.restoredName)}))); if(line.note) row.append(node('small','',t("note_0",{"0":()=>(line.note)}))); const eligible=eligibleForProduct(product || {}); if(!eligible.ok) row.append(node('small','status error',eligible.reason)); else if(!cartOptionsAvailable(line,product))row.append(node('small','status error',t('basket_option_unavailable'))); const controls=node('div','cart-line-controls'); const stepper=node('div','stepper'); const minus=node('button','','−'); minus.type='button'; minus.setAttribute('aria-label',t("decrease_quantity_of_0",{"0":()=>(sourceText(product))})); minus.addEventListener('click',()=>updateQuantity(line.rowId,-1)); const plus=node('button','','+'); plus.type='button'; plus.disabled=line.quantity>=30; plus.setAttribute('aria-label',t("increase_quantity_of_0",{"0":()=>(sourceText(product))})); plus.addEventListener('click',()=>updateQuantity(line.rowId,1)); stepper.append(minus,node('span','',number.format(line.quantity)),plus); const remove=node('button','remove-line',t("remove")); remove.type='button'; remove.setAttribute('aria-label',t("remove_0_1",{"0":()=>(sourceText(product)),"1":()=>(label?' '+label:'')})); remove.addEventListener('click',()=>{state.cart=state.cart.filter((item)=>item.rowId!==line.rowId); cartChanged();}); controls.append(stepper,remove); row.append(controls); container.append(row); }
+    for (const line of state.cart) { const product=productFor(line); const row=node('div','cart-line'); if(product?.brand_id==='enbishan'){const selectedImage=(product.variant_images||[]).find(v=>Object.entries(v.options||{}).every(([code,value])=>line.options?.[code]===value));const url=safeImage(selectedImage?.image_url||product.image_url);if(url){const image=node('img','enbishan-cart-image');image.src=url;image.alt=cartLineName(product,line.options);image.loading='lazy';row.append(image);}} const title=node('div','cart-line-title'); title.append(node('span','',cartLineName(product,line.options)),node('span','money',money(linePrice(line)*line.quantity))); row.append(title); const label=reviewOptions(product,line.options); if(label&&!isKhaliya(product||{})) row.append(node('small','',label)); if(line.restoredName)row.append(node('small','',t("previously_saved_item_0_type_and_quantity_retained",{"0":()=>(line.restoredName)}))); if(line.note) row.append(node('small','',t("note_0",{"0":()=>(line.note)}))); const eligible=eligibleForProduct(product || {}); if(!eligible.ok) row.append(node('small','status error',eligible.reason)); else if(!cartOptionsAvailable(line,product))row.append(node('small','status error',t('basket_option_unavailable'))); const controls=node('div','cart-line-controls'); const stepper=node('div','stepper'); const minus=node('button','','−'); minus.type='button'; minus.setAttribute('aria-label',t("decrease_quantity_of_0",{"0":()=>(sourceText(product))})); minus.addEventListener('click',()=>updateQuantity(line.rowId,-1)); const plus=node('button','','+'); plus.type='button'; plus.disabled=line.quantity>=30; plus.setAttribute('aria-label',t("increase_quantity_of_0",{"0":()=>(sourceText(product))})); plus.addEventListener('click',()=>updateQuantity(line.rowId,1)); stepper.append(minus,node('span','',number.format(line.quantity)),plus); const remove=node('button','remove-line',t("remove")); remove.type='button'; remove.setAttribute('aria-label',t("remove_0_1",{"0":()=>(sourceText(product)),"1":()=>(label?' '+label:'')})); remove.addEventListener('click',()=>{state.cart=state.cart.filter((item)=>item.rowId!==line.rowId); cartChanged();}); controls.append(stepper,remove); row.append(controls); container.append(row); }
     syncCardQuantities();renderQuote();
     renderEnbishanJourney();
   }
@@ -1940,19 +1954,77 @@
     }
     rememberChoice();state.branchId=newId;renderBranches();renderService();renderNearestBranches();renderProducts();queueQuote();loadBranchCatalog();loadBanners();
   }
-  async function beginCheckout() { state.checkoutError=''; state.identityIntent='checkout'; if(state.session.user&&state.session.user.brand_id!==requestedBrandId){requireCustomer(beginCheckout);return;}if(await recoverCheckout())return;if(!catalogReady()){showError('basket-error',t("review_items_whose_prices_or_options_have_changed_before_confirmi"));return;}if(!state.session.user||(requiresPhoneVerification()&&!state.session.customer_verified)){state.afterLogin=beginCheckout;renderAccount();showError('account-error','');openDialog('account-dialog');return;}if(state.session.user.role!=='customer'){showError('basket-error',t("a_customer_or_guest_session_is_required_to_confirm_an_order_staff"));return;}if(!state.session.csrf_token){state.afterLogin=beginCheckout;showError('account-error',t("sign_in_again_for_secure_verification"));openDialog('account-dialog');return;}const checkoutSnapshot=JSON.stringify(orderBody());const quoted=await refreshQuote(true);if(!quoted||state.quote!==quoted||state.quotePending||checkoutSnapshot!==JSON.stringify(orderBody())){showError('basket-error',state.quoteError||t("review_items_whose_prices_or_options_have_changed_before_confirmi"));return;}const payload=orderBody();const content=node('div');content.append(node('h3','',branch()?.name||''),node('p','muted',t('service_payment_summary',{service:()=>serviceName(state.service),payment:()=>state.brand?.branch_online_required===true&&['pickup','car'].includes(state.service)?entryText('الدفع الإلكتروني بعد موافقة الكاشير','Online payment after cashier approval'):payload.payment_method==='split'?t('cash_and_card'):payload.payment_method==='cash'?t('cash'):t('card_on_arrival')})));const list=node('ul','order-items');state.cart.forEach((line)=>{const p=productFor(line);const li=node('li','',`${cartLineName(p,line.options)} × ${number.format(line.quantity)}${optionLabel(p||{},line.options)?' · '+optionLabel(p||{},line.options):''}`);list.append(li);});content.append(list);renderFirstGift(content);if(state.service==='delivery')appendReviewDestination(content,payload);if(state.service==='car')content.append(node('p','small',`${payload.customer.car.model} · ${payload.customer.car.color} · ${payload.customer.car.plate||entryText("لم يُدخل رقم اللوحة","No plate entered")}`));const total=node('div','quote-row grand');total.append(node('strong','',t("amount_due")),node('strong','money',money(quoted.total_halalas)));content.append(total,node('p','small muted',state.brand?.branch_online_required===true&&['pickup','car'].includes(state.service)?entryText("سيُحفظ الطلب بعد التأكيد. تتاح خطوة الدفع الإلكتروني بعد موافقة الكاشير.","Your order is saved after confirmation. Online payment becomes available after cashier approval."):t("one_order_will_be_saved_after_server_confirmation_payment_is_coll")));payload.expected_total_halalas=quoted.total_halalas;if(quoted.first_order_gift){payload.expected_gift=quoted.first_order_gift.status==='eligible';payload.expected_gift_version=quoted.first_order_gift.version;}confirmAction({title:t("review_order"),content,label:t("confirm_order"),checkoutReview:true,action:()=>submitReviewedCheckout(payload,checkoutSnapshot)}); }
+  async function beginCheckout() { state.checkoutError=''; state.identityIntent='checkout'; if(state.session.user&&state.session.user.brand_id!==requestedBrandId){requireCustomer(beginCheckout);return;}if(await recoverCheckout())return;if(!catalogReady()){showError('basket-error',t("review_items_whose_prices_or_options_have_changed_before_confirmi"));return;}if(!state.session.user||(requiresPhoneVerification()&&!state.session.customer_verified)){state.afterLogin=beginCheckout;renderAccount();showError('account-error','');openDialog('account-dialog');return;}if(state.session.user.role!=='customer'){showError('basket-error',t("a_customer_or_guest_session_is_required_to_confirm_an_order_staff"));return;}if(!state.session.csrf_token){state.afterLogin=beginCheckout;showError('account-error',t("sign_in_again_for_secure_verification"));openDialog('account-dialog');return;}const checkoutSnapshot=JSON.stringify(orderBody());const quoted=await refreshQuote(true);if(!quoted||state.quote!==quoted||state.quotePending||checkoutSnapshot!==JSON.stringify(orderBody())){showError('basket-error',state.quoteError||t("review_items_whose_prices_or_options_have_changed_before_confirmi"));return;}const payload=orderBody();const content=checkoutSummary(payload,quoted);
+    payload.expected_total_halalas=quoted.total_halalas;if(quoted.first_order_gift){payload.expected_gift=quoted.first_order_gift.status==='eligible';payload.expected_gift_version=quoted.first_order_gift.version;}confirmAction({title:t("review_order"),content,label:t("confirm_order"),checkoutReview:true,action:()=>submitReviewedCheckout(payload,checkoutSnapshot)}); }
+  function reviewOptions(product,options={}){
+    if(product?.id==='kps-london-cake-combo'&&Object.keys(options).length===1){
+      const kind=options.COFFEE_TYPE;
+      if(kind==='ICED')return entryText('الاختيار: بارد','Choice: Iced');
+      if(kind==='HOT')return entryText('الاختيار: حار','Choice: Hot');
+    }
+    return optionLabel(product||{},options);
+  }
+  function checkoutSummary(payload,quoted){
+    const content=node('div','checkout-summary');
+    const online=state.brand?.branch_online_required===true&&['pickup','car'].includes(state.service);
+    const payment=online?entryText('الدفع الإلكتروني','Online payment'):
+      payload.payment_method==='split'?t('cash_and_card'):payload.payment_method==='cash'?t('cash'):t('card_on_arrival');
+    const head=node('div','review-branch');
+    head.append(node('h3','',branch()?.name||''),node('span','',t('service_payment_summary',{
+      service:()=>serviceName(state.service),payment:()=>payment
+    })));
+    content.append(head);
+    const list=node('ul','review-lines');
+    const prices=(quoted.items||[]).filter(item=>!item.is_gift);
+    state.cart.forEach((line,index)=>{
+      const product=productFor(line),li=node('li'),info=node('div');
+      const name=cartLineName(product,line.options);
+      info.append(node('strong','',name));
+      const details=product?.unified_khaliya?'' : reviewOptions(product,line.options);
+      if(details)info.append(node('small','',details));
+      if(line.note)info.append(node('small','',line.note));
+      const qty=node('bdi','review-qty','× '+number.format(line.quantity));
+      qty.dir='ltr';
+      li.append(qty,info);
+      const item=prices[index];
+      if(prices.length===state.cart.length&&item?.product_id===line.productId&&
+         item.quantity===line.quantity&&Number.isInteger(item.line_total_halalas)){
+        li.append(node('span','money',money(item.line_total_halalas)));
+      }
+      list.append(li);
+    });
+    content.append(list);
+    renderFirstGift(content);
+    if(state.service==='delivery')appendReviewDestination(content,payload);
+    if(state.service==='car'){
+      const car=payload.customer.car;
+      content.append(node('p','small',[car.model,car.color,car.plate||entryText('لم يُدخل رقم اللوحة','No plate entered')].join(' · ')));
+    }
+    const totals=node('div','review-totals');
+    const row=(label,value,cls='')=>{
+      const line=node('div','quote-row '+cls);
+      line.append(node('span','',label),node('span','money',money(value)));
+      totals.append(line);
+    };
+    row(entryText('مجموع المنتجات','Item subtotal'),quoted.subtotal_halalas);
+    if(state.service==='delivery')row(t('delivery_fee'),quoted.delivery_fee_halalas);
+    if(quoted.discount_halalas>0)row(t('discount'),-quoted.discount_halalas);
+    row(t('amount_due'),quoted.total_halalas,'grand');
+    totals.append(node('p','review-payment',online?
+      entryText('الدفع الإلكتروني بعد موافقة الكاشير','Online payment after cashier approval'):t('pay_on_arrival')));
+    content.append(totals);
+    return content;
+  }
   function appendReviewDestination(content,payload){
     const customer=payload.customer;
-    if(requestedBrandId!=='kps'){
-      content.append(node('p','small',customer.address||t('selected_delivery_location')));
-      return;
-    }
     const recipient=node('div','quote-row');
     recipient.append(node('span','muted',t('recipient_name')),node('bdi','',payload.gift?.recipient_name||customer.name));
     const place=node('div','quote-row');
     const destination=[customer.neighborhood,customer.address].filter(Boolean).join(' · ');
     place.append(node('span','muted',entryText('عنوان التوصيل','Delivery address')),node('bdi','',destination));
-    content.append(recipient,place);
+    const address=node('div','review-address');
+    address.append(recipient,place);
+    content.append(address);
   }
   async function submitReviewedCheckout(payload,snapshot){
     if(requestedBrandId==='kps'&&payload.service==='delivery'&&
@@ -2338,7 +2410,7 @@
     $('address').value='';
   }
   function scheduleMapLink() {
-    if(requestedBrandId==='kps'&&state.location)mapLink.previousPin=state.location;
+    if(state.location)mapLink.previousPin=state.location;
     cancelMapLink();mapLink.appliedUrl='';forgetLocationDraft();state.location=null;
     $('latitude').value='';$('longitude').value='';$('clear-location').hidden=true;
     const value=$('map-url').value.trim();
@@ -2380,7 +2452,7 @@
     $('map-url').addEventListener('input',scheduleMapLink);
     $('map-url').addEventListener('change',()=>{if($('map-url').value.trim())void resolveMapLink();});
     $('map-url').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();void resolveMapLink();}});
-    $('clear-location').addEventListener('click',()=>{cancelMapLink();forgetLocationDraft();mapLink.previousPin=null;if(requestedBrandId==='kps')clearDestinationDetails();mapLink.appliedUrl='';$('map-url').value='';mapLinkStatus('');},true);
+    $('clear-location').addEventListener('click',()=>{cancelMapLink();forgetLocationDraft();mapLink.previousPin=null;clearDestinationDetails();mapLink.appliedUrl='';$('map-url').value='';mapLinkStatus('');},true);
     window.addEventListener('pagehide',persistLocationDraft);
   }
   const districtTiles = new Set(["41-27", "43-25", "43-26", "43-29", "44-25", "44-26", "44-27", "45-25", "45-26", "45-28", "46-28", "48-27", "48-28", "49-25", "49-26", "50-25", "50-26"]);
@@ -2421,11 +2493,11 @@
     if(savedAddress){
       $('neighborhood').value=savedAddress.neighborhood||'';
       $('address').value=savedAddress.address||'';
-    }else if(requestedBrandId==='kps'&&previous&&(previous.lat!==lat||previous.lng!==lng)){
+    }else if(previous&&(previous.lat!==lat||previous.lng!==lng)){
       clearDestinationDetails();
     }
     mapLink.previousPin=null;
-    cancelMapLink();mapLink.appliedUrl=mapUrl;$('map-url').value=mapUrl;mapLinkStatus(mapUrl?entryText('تم اعتماد موقعك تلقائيًا ✓','Your location is confirmed ✓'):'');state.location={lat,lng};if(requestedBrandId==="kps" && state.service==="delivery") void suggestDistrict(lat,lng);if(state.entryEnabled&&entryVerified()){try{localStorage.setItem(`order-location:${requestedBrandId}:${state.session.user.id}`,JSON.stringify(state.location));}catch{}}text('location-state',requestedBrandId==='kps'&&state.service==='delivery'?entryText('تم تحديد موقع التوصيل.','Delivery location set.'):t("location_saved_for_eligible_branch_suggestions_you_choose_the_bra"));$('latitude').value=String(lat);$('longitude').value=String(lng);$('clear-location').hidden=false;queueQuote();queueNearestBranches();}
+    cancelMapLink();mapLink.appliedUrl=mapUrl;$('map-url').value=mapUrl;mapLinkStatus(mapUrl?entryText('تم اعتماد موقعك تلقائيًا ✓','Your location is confirmed ✓'):'');state.location={lat,lng};if(state.service==="delivery") void suggestDistrict(lat,lng);if(state.entryEnabled&&entryVerified()){try{localStorage.setItem(`order-location:${requestedBrandId}:${state.session.user.id}`,JSON.stringify(state.location));}catch{}}text('location-state',state.service==='delivery'?entryText('تم تحديد موقع التوصيل.','Delivery location set.'):t("location_saved_for_eligible_branch_suggestions_you_choose_the_bra"));$('latitude').value=String(lat);$('longitude').value=String(lng);$('clear-location').hidden=false;queueQuote();queueNearestBranches();}
   function applyTheme(theme={}) {
     if(state.brand.id==='enbishan')theme={accent:'#267481',background:'#f4f9f8',text:'#183e43',...theme};
     const valid=(value)=>typeof value==='string'&&/^#[a-f0-9]{6}$/i.test(value);

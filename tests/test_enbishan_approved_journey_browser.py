@@ -8,7 +8,7 @@ import pytest
 from test_experience_entry_browser import static_customer
 pytestmark=pytest.mark.skipif(os.getenv('TEST_BROWSER')!='1',reason='Explicit browser acceptance')
 ROOT=Path(__file__).resolve().parents[1]
-@pytest.mark.parametrize('lang,width',[('ar',390),('en',1366)])
+@pytest.mark.parametrize('lang,width',[('ar',390),('en',360),('en',1366)])
 @pytest.mark.parametrize('existing_guest',[False,True])
 def test_browsing_guest_cannot_confirm_until_sms_is_verified(static_customer,lang,width,existing_guest):
     from playwright.sync_api import sync_playwright,expect
@@ -46,12 +46,14 @@ def test_browsing_guest_cannot_confirm_until_sms_is_verified(static_customer,lan
             elif key in ('quote','gifts/quote'):
                 assert req.post_data_json['customer']['location']==point
                 assert req.post_data_json['service']=='delivery'
-                data={'quote':{'subtotal_halalas':1200,'delivery_fee_halalas':500,'total_halalas':1700,'items':[]}}
+                data={'quote':{'subtotal_halalas':1200,'delivery_fee_halalas':500,'total_halalas':1700,'first_order_gift':{'status':'expired','version':1},'items':[{'product_id':product['id'],'quantity':1,'line_total_halalas':1200}]}}
             else:
                 assert key in responses,'Unexpected API: '+key
                 data=responses[key]
             route.fulfill(content_type='application/json',body=json.dumps(data))
         page.route('**/api/**',api)
+        tile=[['حي اختبار','Test district',[45,28,46,29],[[[45,28],[46,28],[46,29],[45,29],[45,28]]]]]
+        page.route('**/assets/kps-districts/45-28.json',lambda route:route.fulfill(json=tile))
         page.goto(static_customer+'/?brand_id=enbishan',wait_until='networkidle')
         page.add_style_tag(path=str(ROOT/'public/assets/enbishan.css'))
         expect(page.locator('#products .product-card')).to_have_count(1)
@@ -67,7 +69,9 @@ def test_browsing_guest_cannot_confirm_until_sms_is_verified(static_customer,lan
         page.locator('#enbishan-continue').click();page.locator('#customer-name').fill('Synthetic Guest');page.locator('#customer-phone').fill('0500000000')
         page.locator('#enbishan-checkout-location').click();page.locator('#manual-location-button').click();page.locator('#map-url').fill('https://maps.google.com/?q=28.4,45.9')
         expect(page.locator('#branch-select')).to_have_value('synthetic-branch')
-        page.locator('#enbishan-location-done').click();page.locator('#neighborhood').fill('Synthetic area')
+        page.locator('#enbishan-location-done').click()
+        expect(page.locator('#neighborhood')).to_have_value('حي اختبار' if lang=='ar' else 'Test district')
+        page.locator('#neighborhood').fill('Synthetic area')
         expect(page.locator('#checkout-button')).to_be_enabled();page.locator('#checkout-button').click()
         expect(page.locator('#account-dialog')).to_be_visible()
         expect(page.locator('#otp-request-form')).to_be_visible()
@@ -80,6 +84,13 @@ def test_browsing_guest_cannot_confirm_until_sms_is_verified(static_customer,lan
         expect(page.locator('#confirm-dialog')).not_to_be_visible()
         page.locator('#otp-code').fill('0123');page.locator('#verify-otp').click()
         expect(page.locator('#confirm-dialog')).to_be_visible()
+        review=page.locator('#confirm-content')
+        expect(review.locator('.first-order-gift')).to_have_count(0)
+        expect(review.locator('.review-address')).to_contain_text('Synthetic Guest')
+        expect(review.locator('.review-address')).to_contain_text('Synthetic area')
+        expect(review.locator('.review-totals .quote-row')).to_have_count(3)
+        expect(review.locator('.review-payment')).to_have_text('الدفع عند الاستلام' if lang=='ar' else 'Pay on arrival')
+        assert review.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
         assert requests.count(('auth/otp/request','POST'))==1
         assert requests.count(('auth/otp/verify','POST'))==2
         assert not any(k=='identity/guest' or (k=='orders' and method=='POST') for k,method in requests)
