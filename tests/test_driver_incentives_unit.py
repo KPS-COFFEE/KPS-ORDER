@@ -64,7 +64,10 @@ class IncentivesTests(unittest.TestCase):
         c=Mock();c.execute.return_value.fetchall.return_value=[]
         di.source_rows(c,self.driver,date(2026,10,1),date(2026,10,31))
         sql,args=c.execute.call_args.args
-        self.assertIn('LIMIT 1',sql);self.assertIn("NOT IN ('transferred','reassigned')",sql)
+        self.assertIn('DISTINCT ON (t.order_id)',sql)
+        self.assertIn("ORDER BY t.order_id,(t.status='delivered') DESC,t.created_at DESC,t.id DESC",sql)
+        self.assertNotIn('JOIN LATERAL',sql)
+        self.assertIn("NOT IN ('transferred','reassigned')",sql)
         self.assertIn('s.user_id=%s',sql);self.assertIn('o.brand_id=%s',sql)
         self.assertIn('s.branch_ids <@',sql);self.assertIn('d',args)
         scope,args=di.scoped({**self.driver,'role':'delivery_manager'})

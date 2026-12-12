@@ -1509,11 +1509,15 @@ if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<
   function driverOfferCards(offers) {
     return offers.map(o=>`<article class="panel driver-offer"><h2>${esc(tr('طلب توصيل جديد','New delivery offer'))}</h2><p>${esc(tr('رقم الطلب','Order number'))}: ${esc(o.order_no)} · ${esc(o.branch)}</p><p>${esc(tr('وقت التجهيز المتوقع','Expected preparation time'))}: ${esc(o.preparation_minutes||tr('بانتظار الفرع','Awaiting branch'))}</p><p>${esc(tr('منطقة التسليم','Delivery area'))}: ${esc(o.delivery_zone||tr('غير محددة','Not specified'))}</p><div class="actions"><button data-action="dispatch-accept" data-id="${esc(o.id)}">${esc(tr('قبول','Accept'))}</button><button class="quiet" data-action="dispatch-decline" data-id="${esc(o.id)}">${esc(tr('اعتذار','Decline'))}</button></div></article>`).join('');
   }
-  function driverHomeSummary(shift, tasks, achievement) {
+  function driverCountMarkup(shift, tasks, achievement) {
     const available=shift?.status==='open'&&shift.available!==false;
     const status=shift?.vehicle_log?.awaiting_refuel?tr('التوجه للتزود بالوقود','Refuelling before deliveries'):state.driverBreak?.status==='active'?tr('في استراحة','On break'):!available?tr('غير متاح','Unavailable'):tasks.length?tr('مشغول','Busy'):tr('متاح','Available');
-    const today=(achievement.rows||[]).filter(r=>r.day===achievement.today).reduce((n,r)=>n+r.eligible,0);
-    return `<section class="panel driver-home-summary" aria-label="${esc(tr('حالة السائق','Driver status'))}"><dl class="data-grid">${dataItem(tr('حالة السائق','Driver status'),esc(status))}${dataItem(tr('الطلبات الصحيحة اليوم','Eligible orders today'),num(today))}${dataItem(tr('الطلبات الصحيحة للشهر','Eligible orders this month'),num(achievement.eligible||0))}</dl><p class="muted small-text">${esc(tr('تُعتمد الأعداد بعد إقفال الشفت حسب سياسة الاحتساب.','Counts are approved after shift closure under the eligibility policy.'))}</p></section>`;
+    const placeholder=achievement===null?esc(tr('غير متاح مؤقتًا','Temporarily unavailable')):'…';
+    const today=(achievement?.rows||[]).filter(r=>r.day===achievement.today).reduce((n,r)=>n+r.eligible,0);
+    return `<dl class="data-grid">${dataItem(tr('حالة السائق','Driver status'),esc(status))}${dataItem(tr('الطلبات الصحيحة اليوم','Eligible orders today'),achievement?num(today):placeholder)}${dataItem(tr('الطلبات الصحيحة للشهر','Eligible orders this month'),achievement?num(achievement.eligible||0):placeholder)}</dl><p class="muted small-text">${esc(tr('تُعتمد الأعداد بعد إقفال الشفت حسب سياسة الاحتساب.','Counts are approved after shift closure under the eligibility policy.'))}</p>`;
+  }
+  function driverHomeSummary(shift,tasks,achievement){
+    return `<section class="panel driver-home-summary" aria-label="${esc(tr('حالة السائق','Driver status'))}">${driverCountMarkup(shift,tasks,achievement)}</section>`;
   }
   async function renderDriverRoutePanel(shift){
     if(state.user?.role!=='driver'||shift?.status!=='open')return;
@@ -1559,17 +1563,49 @@ if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<
     panel.innerHTML=`<h2>${esc(tr('معلومة أو إثبات مطلوب منك','A fact or evidence is requested from you'))}</h2>${rows.map(row=>`<p>${esc(row.order_no)} · ${esc(row.question)}</p><p>${esc(tr('المهلة','Deadline'))}: ${esc(datetime(row.due_at))}</p><button type="button" data-action="financial-clarifications" data-id="${esc(row.order_id)}" data-brand="${esc(row.brand)}">${esc(tr('فتح السؤال والرد','Open question and reply'))}</button>`).join('')}`;
     content.prepend(panel);
   }
+  // Reuse only the visible task panel's counts during background polls.
+  // Navigation, explicit reload and access/shift changes always start fresh.
+  const driverCountPanels=new WeakMap();
+  function driverCountEntry(load,shift,previous){
+    const key=JSON.stringify([pageLoadScope(),shift?.id,shift?.status]);
+    const prior=load?.silent&&previous&&driverCountPanels.get(previous);
+    if(prior?.key===key&&(prior.pending||Date.now()<prior.expires))return prior;
+    return {key,pending:true};
+  }
+  function attachDriverCounts(entry,shift,list,read){
+    const panel=$('.driver-home-summary');
+    if(!panel)return;
+    driverCountPanels.set(panel,entry);
+    entry.render=()=>{
+      if(!panel.isConnected||state.page!=='tasks'||pageLoadScope()!==entry.scope)return;
+      panel.innerHTML=driverCountMarkup(shift,list,entry.data);
+    };
+    if(!entry.pending||entry.started)return;
+    entry.started=true;
+    entry.scope=pageLoadScope();
+    read('/api/driver-incentives').then(report=>{
+      entry.data={today:report.today,eligible:report.eligible,rows:report.rows};
+      entry.expires=Date.now()+60000;
+    },()=>{
+      entry.data=null;
+      entry.expires=Date.now()+15000;
+    }).finally(()=>{entry.pending=false;entry.render();});
+  }
   async function tasks() {const pageLoad=arguments[0]||null,api=pageReadApi(pageLoad);
     await loadBranches();
     const driver=state.user.role==='driver';
     const actions=`<button class="quiet" data-page="shifts">${esc(tr('شفتي وتقفيلتي','My shift & closure'))}</button>`;
     heading(driver?tr('مهامي','My tasks'):tr('مهام التوصيل','Delivery tasks'),driver?tr('استلم الطلب، وصّله، وأكمل يومك.','Pick up, deliver, and continue your day.'):tr('المهام ضمن نطاقك.','Tasks in your scope.'),actions);
-    const [d,current,achievement,offers,breaks]=await Promise.all([api('/api/tasks'),driver?api('/api/shifts/current'):null,driver?api('/api/driver-incentives'):null,driver?api('/api/dispatch/offers'):null,driver?api('/api/driver-breaks'):null]);
+    const [d,current,offers,breaks]=await Promise.all([api('/api/tasks'),driver?api('/api/shifts/current'):null,driver?api('/api/dispatch/offers'):null,driver?api('/api/driver-breaks'):null]);
     const list=(d.tasks||[]).filter(t=>!driver||!['delivered','cancelled','transferred','reassigned'].includes(t.status));
     state.tasks=list;
     const shift=current?ownUnclosedDriverShift(current.shifts):null;
-    $('#content').innerHTML=(driver?driverShiftPanel(shift)+driverTools(shift,breaks)+driverHomeSummary(shift,list,achievement)+driverOfferCards(offers?.offers||[]):'')+(list.length?`<div class="task-grid driver-home-tasks">${list.map(taskCard).join('')}</div>`:empty(tr('لا توجد مهام مسندة لك حاليًا.','No tasks are assigned to you right now.')));
-    if(driver)await renderDriverTripPanel(shift,list);
+    const counts=driver?driverCountEntry(pageLoad,shift,$('.driver-home-summary')):null;
+    $('#content').innerHTML=(driver?driverShiftPanel(shift)+driverTools(shift,breaks)+driverHomeSummary(shift,list,counts.data)+driverOfferCards(offers?.offers||[]):'')+(list.length?`<div class="task-grid driver-home-tasks">${list.map(taskCard).join('')}</div>`:empty(tr('لا توجد مهام مسندة لك حاليًا.','No tasks are assigned to you right now.')));
+    if(driver){
+      attachDriverCounts(counts,shift,list,pageReadApi());
+      await renderDriverTripPanel(shift,list);
+    }
     if(driver){void renderDriverRoutePanel(shift);void renderDriverDestinationPanel(shift);void renderDriverClarifications().catch(error=>{if(error.code!=='PAGE_REFRESH_SUPERSEDED'&&state.user?.role==='driver'&&state.page==='tasks')setStatus(error.message);});}
   }
   async function renderDriverTripPanel(shift,tasksList) {
