@@ -21,7 +21,7 @@ function harness({brand='enbishan',language='ar',session={},phoneRequired=false,
   $('customer-name').value='Synthetic Customer';$('customer-phone').value='0500000001';
   $('neighborhood').value='Synthetic neighborhood';
   const state={phoneRequired,session:{user:null,csrf_token:null,...session},channels:{guest:{available:true},sms:{available:smsAvailable}},
-    cart:[],branches:[],brand:{id:brand},branchId:'branch',service:'delivery',location:{lat:28,lng:45},identityReady:true};
+    cart:[],branches:[],nearest:{pending:false,branches:[{id:'branch'}]},brand:{id:brand},branchId:'branch',service:'delivery',location:{lat:28,lng:45},identityReady:true};
   const context=vm.createContext({state,requestedBrandId:brand,language,$,window:{},
     t:key=>strings[key]?.[language]||key,entryText:(ar,en)=>language==='ar'?ar:en,
     text:(id,value)=>{$(id).textContent=String(value);},showError:(id,value)=>errors.push([id,value]),
@@ -102,3 +102,15 @@ test('KPS and other brand policy behavior remains unchanged',async()=>{
   }
 });
 
+
+test('London combo keeps its temperature choice without repeating the coffee name',()=>{
+  for(const language of ['ar','en']){
+    const h=harness({brand:'kps',language});
+    h.load('  function reviewOptions(', '  function checkoutSummary(');
+    const product={id:'kps-london-cake-combo'};
+    for(const [kind,ar,en] of [['ICED','بارد','Iced'],['HOT','حار','Hot']]){
+      const result=h.context.reviewOptions(product,{COFFEE_TYPE:kind});
+      assert.equal(result,language==='ar'?'الاختيار: '+ar:'Choice: '+en);
+    }
+  }
+});

@@ -210,3 +210,43 @@ html[data-storefront-brand="enbishan"] .enbishan-product-description{display:blo
   .kps-menu-first #basket-details > .field { margin-block:4px; gap:4px }
   .kps-menu-first #basket-details > .field input { padding-block:8px; min-height:44px; font-size:16px }
 }
+
+/* Review only. Both storefronts supply their own theme colors. */
+.checkout-summary{display:grid;gap:14px;font-size:15px;line-height:1.65;overflow-wrap:anywhere}
+.checkout-summary>*{min-width:0}
+.review-branch{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.review-branch h3{margin:0}
+.review-branch span,.review-qty{background:var(--accent-soft);color:var(--accent-dark);border-radius:10px;padding:4px 9px;font-weight:700;font-size:13px}
+.review-lines{list-style:none;margin:0;padding:0;border-block:1px solid var(--line)}
+.review-lines li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:9px;padding:13px 0}
+.review-lines li+li{border-top:1px solid var(--line)}
+.review-lines small,.review-address .muted{display:block;font-size:14px;color:var(--muted)}
+.review-lines .money,.review-totals .money{white-space:nowrap;font-variant-numeric:tabular-nums}
+.review-address .quote-row{align-items:baseline;margin:0}
+.review-address .quote-row+.quote-row{margin-top:6px}
+.review-address .muted{flex-shrink:0}
+.review-address bdi{min-width:0;font-weight:600}
+.review-totals{padding:12px 14px;background:var(--surface-alt);border-radius:14px}
+.review-totals .quote-row{margin:0 0 4px}
+.review-totals .quote-row.grand{border-top:1px solid var(--line);padding-top:9px;margin:9px 0 0;font-size:17px;color:var(--ink)}
+.review-payment{margin:2px 0 0;color:var(--muted);font-size:13px}
+#confirm-dialog:has(.checkout-summary) .icon-button{color:var(--ink)}
+@media(max-width:360px){.review-lines li{gap:6px}.review-lines .money{grid-column:2/-1}.review-totals{padding:10px}}
+
+/* Give the menu and the location action priority when only delivery is offered. */
+#enbishan-service-card.delivery-only .service-options{display:none}
+#enbishan-service-card.delivery-only #enbishan-location-button{background:var(--accent);color:var(--accent-ink);margin:0;min-height:46px;font-size:15px}
+#enbishan-location-dialog.delivery-mode #service-notice:not(.status),
+#enbishan-location-dialog.delivery-mode #branch-picker-hint{display:none}
+#enbishan-location-dialog.delivery-mode .branch-location-tools{border:0;padding:0;margin:0}
+#enbishan-location-dialog.delivery-mode .branch-location-tools .row>button{width:100%;min-height:44px}
+#enbishan-location-dialog.delivery-mode #locate-button{background:var(--accent-soft);color:var(--accent-dark)}
+@media(max-width:550px){
+  .enbishan-journey #menu .menu-heading .eyebrow{display:none}
+  .enbishan-journey #menu .menu-heading>div:first-child{display:flex;align-items:baseline;gap:12px}
+  .enbishan-journey #menu .menu-heading #menu-count{margin:0}
+  .enbishan-journey #menu .category-tab{font-size:14px;min-height:44px}
+  .enbishan-journey #products .product-card-controls button{min-width:44px;min-height:44px}
+  .enbishan-journey #banner-area .signature-banner-image img{max-height:145px;object-fit:contain}
+  #confirm-dialog .checkout-review-actions button{padding-inline:6px;font-size:15px}
+}
