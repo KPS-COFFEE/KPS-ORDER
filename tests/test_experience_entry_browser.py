@@ -69,6 +69,7 @@ def test_public_menu_optional_early_login_and_verified_checkout(static_customer,
             }
             if path=='customer/marketing-consent':
                 assert request.method=='GET', 'Checkout may read consent but cannot change it'
+            if path=='customer/delivery-price':path='quote'
             if path not in responses:
                 raise AssertionError('Unexpected API operation: '+path)
             route.fulfill(status=200,content_type='application/json',body=json.dumps(responses[path]))
@@ -86,10 +87,12 @@ def test_public_menu_optional_early_login_and_verified_checkout(static_customer,
         expect(page.locator('.product-add-button').first).to_be_visible()
         expect(page.locator('#account-dialog')).not_to_be_visible()
         expect(page.locator('#entry-form')).to_be_visible()
+        page.locator('#kps-service-toggle').click()
         expect(page.locator('.service-panel')).to_be_visible()
         assert 'auth/otp/request' not in requests
         # Location selection is also available to unauthenticated visitors.
-        page.locator('.branch-location-tools .row > button').first.click()
+        page.locator('#kps-other-location > summary').click()
+        page.locator('#kps-other-location-methods button').first.click()
         expect(page.locator('.customer-map-dialog')).to_be_visible()
         page.locator('.map-toolbar button').click()
         assert 'auth/otp/request' not in requests
@@ -101,12 +104,14 @@ def test_public_menu_optional_early_login_and_verified_checkout(static_customer,
             page.locator('#otp-code').fill('1234')
             page.locator('#verify-otp').click()
             expect(page.locator('#menu')).to_be_visible()
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-toggle').click()
+        if not page.locator('#kps-other-location').evaluate('e=>e.open'): page.locator('#kps-other-location > summary').click()
         page.locator('#manual-location-button').click()
         page.locator('#manual-location details summary').click()
         page.locator('#latitude').fill('28.4');page.locator('#longitude').fill('45.9')
         page.locator('#save-location').click()
         expect(page.locator('#nearest-branches .nearest-branch-card')).to_have_count(1)
-        page.locator('#nearest-branches button').last.click()
+        expect(page.locator('#branch-select')).to_have_value('demo-branch')
         expect(page.locator('#menu')).to_be_visible()
         # The nearest list is server-qualified in both modes. The legacy manual
         # dropdown may still list other branches when entry policy is disabled.
@@ -115,7 +120,7 @@ def test_public_menu_optional_early_login_and_verified_checkout(static_customer,
         if entry_enabled:
             expect(page.locator('#branch-select option[value=outside-branch]')).to_have_count(0)
         page.locator('#neighborhood').fill('حي اختبار');page.locator('#address').fill('عنوان اختبار')
-        page.locator('.product-add-button').first.click();page.locator('#product-add').click()
+        page.locator('.product-add-button').first.click()
         if auth_stage=='checkout':
             # The basket collects recipient details for quoting; this is not a login.
             page.locator('#customer-name').fill('علي')
@@ -182,6 +187,7 @@ def test_guest_browsing_hides_optional_form_preserves_details_and_requires_otp(s
                 'quote':{'quote':{'subtotal_halalas':1000,'delivery_fee_halalas':500,'total_halalas':1500,'items':[]}},
                 'auth/otp/request':{'challenge_id':'synthetic','channel':'sms'},
             }
+            if path=='customer/delivery-price':path='quote'
             assert path in responses,'Unexpected API operation: '+path
             route.fulfill(status=200,content_type='application/json',body=json.dumps(responses[path]))
         context.route('**/api/**',api)
@@ -199,10 +205,12 @@ def test_guest_browsing_hides_optional_form_preserves_details_and_requires_otp(s
             expect(page.locator('#entry-form')).to_have_count(0)
             expect(page.locator('#customer-name')).to_have_value('علي')
             expect(page.locator('#customer-phone')).to_have_value('512345678')
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-toggle').click()
+        if not page.locator('#kps-other-location').evaluate('e=>e.open'): page.locator('#kps-other-location > summary').click()
         page.locator('#manual-location-button').click();page.locator('#manual-location details summary').click()
         page.locator('#latitude').fill('28.4');page.locator('#longitude').fill('45.9');page.locator('#save-location').click()
-        expect(page.locator('#nearest-branches button')).to_have_count(1);page.locator('#nearest-branches button').click()
-        page.locator('.product-add-button').first.click();page.locator('#product-add').click()
+        expect(page.locator('#nearest-branches button')).to_have_count(1)
+        page.locator('.product-add-button').first.click()
         # The availability request completes asynchronously. Wait until the
         # modal closes before editing delivery fields that were inert behind it.
         expect(page.locator('#product-dialog')).not_to_be_visible()
@@ -210,7 +218,10 @@ def test_guest_browsing_hides_optional_form_preserves_details_and_requires_otp(s
         expect(page.locator('#entry-form')).to_have_count(0)
         expect(page.locator('#customer-name')).to_have_value('علي');expect(page.locator('#customer-phone')).to_have_value('512345678')
         expect(page.locator('#neighborhood')).to_have_attribute('required','')
-        expect(page.locator('#checkout-button')).to_be_disabled()
+        page.locator('#neighborhood').fill('')
+        expect(page.locator('#checkout-button')).to_be_enabled()
+        page.locator('#checkout-button').click()
+        expect(page.locator('#neighborhood')).to_be_focused()
         page.locator('#neighborhood').fill('حي اختبار')
         expect(page.locator('#neighborhood')).to_have_value('حي اختبار')
         expect(page.locator('#address')).to_have_value('')

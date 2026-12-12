@@ -14,7 +14,8 @@ FROM python-base AS build
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PORT=10000
 WORKDIR /app
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends fonts-dejavu-core libstdc++6 zlib1g \
+    && apt-get install --yes --no-install-recommends fonts-dejavu-core libstdc++6 zlib1g libc6 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge '2.41-12+deb13u6' \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge '1:1.3.dfsg+really1.3.1-1+deb13u1' \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 kpsorder \

@@ -82,11 +82,15 @@ def test_customer_language_guest_car_order_arrival_chat_and_persistence(live_app
         expect(page.locator('.product-card:not([data-product-id="kps-london-cake-combo"]):not([data-product-id="kps-sahlab"]):not([data-product-id="kps-hot-chocolate"])')).to_have_count(31)
         expect(page.locator('#announcement-ticker')).not_to_be_visible()
         expect(page.locator('#brand-logo')).to_be_visible()
-        expect(page.locator('#banner-area')).to_be_visible()
+        expect(page.locator('#kps-service-toggle')).to_be_visible()
+        expect(page.locator('#menu')).to_be_visible()
         source_cards = page.locator('.product-card').evaluate_all("""els=>els.map(el=>({
             id:el.dataset.productId,image:el.querySelector('img')?.getAttribute('src'),
             title:el.querySelector('h3')?.textContent}))""")
         _evidence(page, f'customer-language-ar-{width}', language='ar', customer='synthetic guest')
+        for selector in ('#kps-service-options', '#kps-branch-options'):
+            if not page.locator(selector).evaluate('e => e.open'):
+                page.locator(selector + ' > summary').click()
         page.locator('#branch-select').select_option('kps-branch-1')
         page.locator('input[name=service][value=car]').check()
         page.locator('#car-model').fill('Test car')
@@ -103,6 +107,7 @@ def test_customer_language_guest_car_order_arrival_chat_and_persistence(live_app
         expect(page.locator('#product-dialog')).not_to_be_visible()
         page.locator('#customer-name').fill('Synthetic language guest')
         page.locator('#customer-phone').fill('0500000001')
+        page.locator('.kps-notes > summary').click()
         page.locator('#order-notes').fill('Isolated test order; no real preparation or delivery.')
         expect(page.locator('#checkout-button')).to_be_enabled()
         draft_before = page.evaluate("localStorage.getItem('kps-unconfirmed-basket-v2:kps')")

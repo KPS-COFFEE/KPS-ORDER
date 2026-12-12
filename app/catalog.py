@@ -726,6 +726,17 @@ class QuoteBody(_CheckoutModel):
         return value
 
 
+class BasketDestination(_CheckoutModel):
+    location: Location
+
+
+class DeliveryBasketPrice(QuoteBody):
+    brand_id: Literal['kps']
+    service: Literal['delivery']
+    customer: BasketDestination
+    gift: None = None
+
+
 def _price_units(product: dict, item: OrderItem, branch=None) -> tuple[int, list]:
     groups = product['settings'].get('option_groups') or []
     if not isinstance(groups, list) or any(not isinstance(group, dict) for group in groups):
@@ -906,6 +917,8 @@ def quote_order(conn, body: QuoteBody, for_update=False, *, user=None, order_id=
         error = db.error(409, 'MINIMUM_ORDER_NOT_MET', 'السلة أقل من الحد الأدنى المعتمد للتوصيل.')
         error.detail.update(minimum_order_halalas=minimum, subtotal_halalas=subtotal,
                             remaining_halalas=minimum-subtotal, currency='SAR')
+        if isinstance(body, DeliveryBasketPrice):
+            error.detail['delivery_fee_halalas'] = selected_branch['settings']['delivery_fee_halalas']
         raise error
     fee = selected_branch['settings']['delivery_fee_halalas'] if body.service == 'delivery' else 0
     if subtotal + fee > 10000000:
@@ -948,6 +961,14 @@ def quote(body: QuoteBody, request: Request = None):
             require_customer_delivery_neighborhood(body)
         result = {'quote': customer_quote_view(priced)}
     return DatabaseJSONResponse(result) if request is not None else result
+
+
+@router.post('/customer/delivery-price')
+def delivery_basket_price(body: DeliveryBasketPrice, request: Request):
+    with db.tx(pipeline=True) as conn:
+        user = auth._find_session(conn, request)
+        priced = quote_order(conn, body, user=user)
+        return DatabaseJSONResponse({'quote': customer_quote_view(priced)})
 
 
 class AvailabilityBody(BaseModel):

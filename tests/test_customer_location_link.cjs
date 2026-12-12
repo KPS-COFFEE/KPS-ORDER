@@ -8,14 +8,14 @@ assert.ok(gpsStart>=0&&gpsBinding.includes('getCurrentPosition'));
 function storage(initial={}){return {data:{...initial},getItem(k){return this.data[k]??null;},setItem(k,v){this.data[k]=String(v);},removeItem(k){delete this.data[k];}};}
 function setup(lang='ar',saved={},user=null){
   const elements=new Map(),timers=new Map();let nextTimer=0;
-  const element=id=>{if(!elements.has(id))elements.set(id,{id,value:'',hidden:false,disabled:false,textContent:'',listeners:{},setAttribute(k,v){this[k]=v;},removeAttribute(k){delete this[k];},focus(){},after(child){elements.set(child.id,child);},addEventListener(name,cb){this.listeners[name]=cb;}});return elements.get(id);};
+  const element=id=>{if(!elements.has(id))elements.set(id,{id,value:'',hidden:false,disabled:false,textContent:'',listeners:{},setAttribute(k,v){this[k]=v;},removeAttribute(k){delete this[k];},focus(){},after(child){elements.set(child.id,child);},removeEventListener(){},addEventListener(name,cb){this.listeners[name]=cb;}});return elements.get(id);};
   const gps=[];
   const ctx={console,AbortController,Date,Number,JSON,Math,Promise,navigator:{geolocation:{getCurrentPosition(success,error,options){gps.push({success,error,options});}}},requestedBrandId:'kps',locationDraftKey:'draft:kps',
     state:{session:{user,csrf_token:user?'synthetic':null},location:null,branchId:'',service:'delivery',branches:[{id:'b1'}],entryEnabled:true,locationDraftRestored:true},
     mapLink:{revision:0,pending:false,url:'',appliedUrl:'',timer:null,controller:null,promise:null},sessionStorage:storage(saved),localStorage:storage(),
     $:element,node:(tag,cls)=>({tag,className:cls,setAttribute(k,v){this[k]=v;}}),entryText:(a,b)=>lang==='ar'?a:b,
     entryVerified:()=>!!ctx.state.session.user,t:s=>s,text:(id,v)=>{element(id).textContent=v;},toast:()=>{},
-    queueQuote:()=>ctx.persistLocationDraft(),queueNearestBranches:()=>{},renderBranches:()=>{},renderService:()=>{},loadBranchCatalog:()=>{},
+    showOtherKpsLocation(){},queueQuote:()=>ctx.persistLocationDraft(),queueNearestBranches:()=>{},renderBranches:()=>{},renderService:()=>{},loadBranchCatalog:()=>{},
     setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id),window:{addEventListener(){}},
     renderAccount:()=>{},closeDialog:()=>{},showError:()=>{},busy:async(button,fn)=>fn(),errorMessage:e=>e.message};
   vm.createContext(ctx);vm.runInContext(helpers+'\n'+verify+'\n'+gpsBinding,ctx);return {ctx,element,timers,gps};

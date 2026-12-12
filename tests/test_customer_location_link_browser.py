@@ -37,7 +37,10 @@ def test_paste_refresh_otp_checkout_and_invalid_replacement(static_customer,lang
                 'auth/otp/request':{'challenge_id':'synthetic','channel':'sms'},
                 'customer/marketing-consent':{'brand_id':'kps','notice':None,'marketing':{'sms':False,'whatsapp':False},'affects_order_messages':False},
             }
-            if path=='location/parse-map-url':
+            if path=='customer/delivery-price':
+                assert request.post_data_json['customer']=={'location':point}
+                data={'quote':{'subtotal_halalas':1000,'delivery_fee_halalas':500,'total_halalas':1500,'items':[]}}
+            elif path=='location/parse-map-url':
                 if request.post_data_json['url']!=link:
                     route.fulfill(status=422,content_type='application/json',body=json.dumps({'detail':{'code':'MAP_PIN_REQUIRED','message':'حدد دبوسًا صحيحًا'}}));return
                 data={'location':point,'source':'customer_selected','location_is_device_verified':False}
@@ -56,7 +59,12 @@ def test_paste_refresh_otp_checkout_and_invalid_replacement(static_customer,lang
             route.fulfill(status=200,content_type='application/json',body=json.dumps(data))
         page.route('**/api/**',api)
         page.goto(static_customer+'/',wait_until='networkidle')
+        def expand(selector):
+            el=page.locator(selector)
+            if not el.evaluate('e=>e.open'): el.locator(':scope > summary').click()
         def open_link():
+            expand('#kps-service-options')
+            expand('#kps-other-location')
             page.evaluate('document.fonts.ready')
             control=page.locator('#manual-location-button')
             control.evaluate("el=>el.scrollIntoView({block:'center',behavior:'instant'})")
@@ -71,10 +79,11 @@ def test_paste_refresh_otp_checkout_and_invalid_replacement(static_customer,lang
         expect(page.locator('#map-link-status')).to_contain_text('✓')
         expect(page.locator('#nearest-branches .nearest-branch-card')).to_have_count(1)
         assert requests.count('location/parse-map-url')==1
-        page.locator('#nearest-branches button').click()
-        page.locator('.product-add-button').first.click();page.locator('#product-add').click()
+        expect(page.locator('#branch-select')).to_have_value('demo-branch')
+        page.locator('.product-add-button').first.click()
         expect(page.locator('#cart-lines .cart-line')).to_have_count(1)
         page.reload(wait_until='networkidle')
+        expand('#kps-service-options')
         expect(page.locator('#clear-location')).to_be_visible()
         expect(page.locator('#branch-select')).to_have_value('demo-branch')
         expect(page.locator('#nearest-branches .nearest-branch-card')).to_have_count(1)
@@ -82,7 +91,9 @@ def test_paste_refresh_otp_checkout_and_invalid_replacement(static_customer,lang
         page.locator('#customer-name').fill('علي');page.locator('#customer-phone').fill('512345678')
         expect(page.locator('#neighborhood')).to_have_attribute('required','')
         expect(page.locator('#neighborhood')).to_have_value('')
-        expect(page.locator('#checkout-button')).to_be_disabled()
+        expect(page.locator('#checkout-button')).to_be_enabled()
+        page.locator('#checkout-button').click()
+        expect(page.locator('#neighborhood')).to_be_focused()
         page.locator('#neighborhood').fill('حي اختبار')
         expect(page.locator('#address')).to_have_value('')
         expect(page.locator('#checkout-button')).to_be_enabled();page.locator('#checkout-button').click()
@@ -96,6 +107,7 @@ def test_paste_refresh_otp_checkout_and_invalid_replacement(static_customer,lang
         page.keyboard.press('Escape');page.reload(wait_until='networkidle')
         expect(page.locator('#neighborhood')).to_have_value('حي اختبار')
         expect(page.locator('#address')).to_have_value('')
+        expand('#kps-service-options')
         expect(page.locator('#clear-location')).to_be_visible()
         expect(page.locator('#checkout-button')).to_be_enabled()
         open_link();expect(page.locator('#map-url')).to_have_value(link)

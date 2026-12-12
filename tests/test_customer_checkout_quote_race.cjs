@@ -8,9 +8,9 @@ function harness(){
  let payload={brand_id:'enbishan',branch_id:'b',service:'pickup',payment_method:'cash',customer:{name:'Synthetic',location:{lat:28.4,lng:45.9}},items:[{product_id:'p',quantity:1}],notes:''};
  const context={state,requestedBrandId:'enbishan',JSON,Number,clearTimeout:id=>timers.delete(id),setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},persistLocationDraft(){},renderQuote(){},entryVerified:()=>true,orderBody:()=>structuredClone(payload),api:(path,options)=>new Promise((resolve,reject)=>requests.push({path,options,resolve,reject})),recoverCheckout:async()=>false,catalogReady:()=>true,requiresPhoneVerification:()=>true,renderAccount(){},openDialog:id=>dialogs.push(id),showError:(id,message)=>errors.push({id,message}),t:key=>key,errorMessage:e=>e.message,$:field,node:()=>({append(){}}),branch:()=>({name:'Branch'}),serviceName:()=>'',entryText:(a,b)=>b,productFor:()=>({}),cartLineName:()=>'',number:{format:String},optionLabel:()=>'',renderFirstGift(){},money:String,confirmAction:value=>confirmations.push(value),submitCheckout(){}};
  vm.createContext(context);
- const queue=source.split('\n').find(l=>l.startsWith('  function queueQuote()'));
+const queue=source.slice(source.indexOf('  function queueQuote('),source.indexOf('  let quoteInFlight='));
  const refresh=source.slice(source.indexOf('  let quoteInFlight='),source.indexOf('  function openProduct(',source.indexOf('  let quoteInFlight=')));
- const checkout=source.split('\n').find(l=>l.startsWith('  async function beginCheckout()'));
+const checkout=source.slice(source.indexOf('  async function beginCheckout('),source.indexOf('  async function requestOTP('));
  vm.runInContext(queue+'\n'+refresh+'\n'+checkout+'\nthis.begin=beginCheckout;this.refresh=refreshQuote;this.queue=queueQuote;',context);
  return {context,state,requests,confirmations,errors,dialogs,timers,setPayload:p=>{payload=p;},payload:()=>structuredClone(payload),settle:()=>new Promise(r=>setImmediate(r))};
 }
