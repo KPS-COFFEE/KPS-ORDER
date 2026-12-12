@@ -196,3 +196,17 @@ html[data-storefront-brand="enbishan"] .enbishan-product-description{display:blo
 
 .kps-order-for:not([hidden]){display:flex;align-items:center;gap:.5rem;min-height:44px;cursor:pointer}
 .kps-order-for input{width:1.15rem;height:1.15rem;accent-color:var(--accent)}
+
+#account-dialog.checkout-verification .account-explore,
+#account-dialog.checkout-verification .account-policies,
+#account-dialog.checkout-verification .dialog-destinations { display: none; }
+
+
+.kps-notes > summary { cursor:pointer; color:var(--accent); padding:10px 0; font-weight:700 }
+.kps-notes label > span { display:none }
+.kps-notes textarea { font-size:16px }
+@media (max-width: 700px) {
+  .kps-menu-first #basket-details { gap:8px }
+  .kps-menu-first #basket-details > .field { margin-block:4px; gap:4px }
+  .kps-menu-first #basket-details > .field input { padding-block:8px; min-height:44px; font-size:16px }
+}

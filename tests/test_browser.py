@@ -407,6 +407,7 @@ def test_real_customer_car_order_chat_images_and_owner_operations(live_app, chro
         page.locator('#car-color-choice').select_option('أبيض')
         page.locator('#car-plate').fill('TEST-ONLY')
         page.locator('#customer-name').fill('عميل اختبار متصفح فقط')
+        page.locator('.kps-notes > summary').click()
         page.locator('#order-notes').fill('طلب تجريبي معزول؛ لا يُجهز أو يُسلّم فعليًا.')
         expect(page.locator('#checkout-button')).to_be_enabled()
         page.locator('#checkout-button').click()

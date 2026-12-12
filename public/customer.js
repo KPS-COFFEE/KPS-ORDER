@@ -675,6 +675,25 @@
     panel.before($('kps-service-template').content.cloneNode(true));
     const disclosure=$('kps-service-options');
     disclosure.append(panel);
+    const notes = $('order-notes').closest('label');
+    const options = node('details', 'kps-notes');
+    const summary = node('summary', 'small');
+    summary.id = 'kps-notes-title';
+    $('order-notes').setAttribute('aria-labelledby', summary.id);
+    summary.dataset.i18n = 'order_notes';
+    summary.textContent = t('order_notes');
+    notes.before(options);
+    options.append(summary, notes);
+    const repeat = node('button', 'button quiet', entryText('إعادة طلب سابق', 'Reorder from history'));
+    repeat.id = 'kps-repeat';
+    repeat.type = 'button';
+    repeat.hidden = true;
+    repeat.addEventListener('click', () => {
+      state.orderFilter = 'history';
+      $('orders-dialog').addEventListener('close', () => { state.orderFilter = 'active'; }, {once:true});
+      openOrders();
+    });
+    disclosure.after(repeat);
     $('location-state').dataset.i18n='kps_location_hint';
     const tools=panel.querySelector('.branch-location-tools');
     const alternatives=$('kps-other-location');
@@ -714,6 +733,11 @@
   function renderKpsServiceLabels() {
     const disclosure=$('kps-service-options');
     if(!disclosure)return;
+    const repeat = $('kps-repeat');
+    if (repeat) {
+      repeat.hidden = !entryVerified() || state.cart.length > 0;
+      repeat.textContent = entryText('إعادة طلب سابق', 'Reorder from history');
+    }
     const delivery=state.service==='delivery';
     $('kps-order-for-label').hidden=!delivery;
     const deliveryOnly=state.brandServices.delivery&&!state.brandServices.pickup&&!state.brandServices.car_pickup;
@@ -1165,7 +1189,22 @@
   }
   function updatePolicyLinks(){for(const [id,path] of [['privacy-link','privacy'],['terms-link','terms'],['account-privacy-link','privacy'],['account-terms-link','terms'],['refunds-link','refunds'],['account-refunds-link','refunds'],['identity-privacy-link','privacy']])$(id).href=`/${path}?brand_id=${encodeURIComponent(requestedBrandId)}&lang=${language}`;}
   function maskedPhone(value=''){return value.length>4?value.slice(0,4)+' •••• '+value.slice(-3):value;}
+  const verificationTitle = () => entryText('تحقّق من جوالك لإكمال الطلب','Verify your phone to complete your order');
+  $('account-dialog').addEventListener('close', () => {
+    if (requestedBrandId === 'kps' && !$('account-dialog').open && state.afterLogin === beginCheckout) state.afterLogin = null;
+  });
   function renderAccount() {
+    const checkoutVerification = requestedBrandId === 'kps' && state.afterLogin === beginCheckout;
+    if (requestedBrandId === 'kps') {
+      if (requestedBrandId === 'kps') {
+      $('account-dialog').classList.toggle('checkout-verification', checkoutVerification);
+      const repeat = $('kps-repeat');
+      if (repeat) repeat.hidden = !entryVerified() || state.cart.length > 0;
+    }
+      const repeat = $('kps-repeat');
+      if (repeat) repeat.hidden = !entryVerified() || state.cart.length > 0;
+    }
+    if (requestedBrandId === 'kps') text('account-title', checkoutVerification ? verificationTitle() : t('my_account'));
     const accountNameLabel=$('otp-name').closest('label')?.querySelector('span');
     if(accountNameLabel){accountNameLabel.dataset.i18n=requestedBrandId==='kps'&&state.identityIntent==='checkout'?'kps_account_phone_name':'your_name';accountNameLabel.textContent=t(accountNameLabel.dataset.i18n);}
 
@@ -1589,6 +1628,8 @@
     if(lines.length)updateQuantity(lines[0].rowId,-1);
   }
   function renderCart() { const container=$('cart-lines'); container.replaceChildren(); const count=state.cart.reduce((sum,line)=>sum+line.quantity,0); text('header-count',number.format(count)); text('basket-count',t("0_items_2",{"0":()=>(number.format(count))})); text('mobile-basket-count',t("your_basket_0_items",{"0":()=>(number.format(count))})); $('basket-details').hidden=!count;syncMobileBasket();
+    const repeat = $('kps-repeat');
+    if (repeat) repeat.hidden = !entryVerified() || count > 0;
     if (!count) { const empty=node('div','empty-state'); empty.append(node('span','empty-symbol','＋'),node('h3','',t("start_with_your_favorite")),node('p','',t("items_you_add_will_appear_here"))); container.append(empty); }
     for (const line of state.cart) { const product=productFor(line); const row=node('div','cart-line'); if(product?.brand_id==='enbishan'){const selectedImage=(product.variant_images||[]).find(v=>Object.entries(v.options||{}).every(([code,value])=>line.options?.[code]===value));const url=safeImage(selectedImage?.image_url||product.image_url);if(url){const image=node('img','enbishan-cart-image');image.src=url;image.alt=cartLineName(product,line.options);image.loading='lazy';row.append(image);}} const title=node('div','cart-line-title'); title.append(node('span','',cartLineName(product,line.options)),node('span','money',money(linePrice(line)*line.quantity))); row.append(title); const label=optionLabel(product || {},line.options); if(label&&!isKhaliya(product||{})) row.append(node('small','',label)); if(line.restoredName)row.append(node('small','',t("previously_saved_item_0_type_and_quantity_retained",{"0":()=>(line.restoredName)}))); if(line.note) row.append(node('small','',t("note_0",{"0":()=>(line.note)}))); const eligible=eligibleForProduct(product || {}); if(!eligible.ok) row.append(node('small','status error',eligible.reason)); else if(!cartOptionsAvailable(line,product))row.append(node('small','status error',t('basket_option_unavailable'))); const controls=node('div','cart-line-controls'); const stepper=node('div','stepper'); const minus=node('button','','−'); minus.type='button'; minus.setAttribute('aria-label',t("decrease_quantity_of_0",{"0":()=>(sourceText(product))})); minus.addEventListener('click',()=>updateQuantity(line.rowId,-1)); const plus=node('button','','+'); plus.type='button'; plus.disabled=line.quantity>=30; plus.setAttribute('aria-label',t("increase_quantity_of_0",{"0":()=>(sourceText(product))})); plus.addEventListener('click',()=>updateQuantity(line.rowId,1)); stepper.append(minus,node('span','',number.format(line.quantity)),plus); const remove=node('button','remove-line',t("remove")); remove.type='button'; remove.setAttribute('aria-label',t("remove_0_1",{"0":()=>(sourceText(product)),"1":()=>(label?' '+label:'')})); remove.addEventListener('click',()=>{state.cart=state.cart.filter((item)=>item.rowId!==line.rowId); cartChanged();}); controls.append(stepper,remove); row.append(controls); container.append(row); }
     syncCardQuantities();renderQuote();

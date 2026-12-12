@@ -60,6 +60,9 @@ def test_current_customer_branch_services_hide_pay_on_arrival(live_app, chromium
     page.set_viewport_size({'width': 390, 'height': 900})
     try:
         page.goto('/')
+        for selector in ('#kps-service-options', '#kps-branch-options'):
+            if not page.locator(selector).evaluate('e => e.open'):
+                page.locator(selector + ' > summary').click()
         page.locator('#branch-select').select_option('kps-branch-1')
         for service in ('pickup', 'car'):
             page.locator('input[name=service][value='+service+']').check()
