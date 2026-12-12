@@ -1195,7 +1195,7 @@
     if(name)field.value=name;
   }
   function renderAccount() {
-    syncDeliveryName();
+    if(requestedBrandId==='kps')syncDeliveryName();
     const checkoutVerification = requestedBrandId === 'kps' && state.afterLogin === beginCheckout;
     if (requestedBrandId === 'kps') {
       if (requestedBrandId === 'kps') {
@@ -1427,7 +1427,7 @@
     }
   }
   function renderService(){
-    syncDeliveryName();
+    if(requestedBrandId==='kps')syncDeliveryName();
   const selected=branch();
   const inputs=[...document.querySelectorAll('input[name=service]')];
   const permitted=(input)=>{
