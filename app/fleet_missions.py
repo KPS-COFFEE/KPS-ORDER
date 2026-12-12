@@ -148,6 +148,62 @@ def save_route(kind: str, body: Route, user=Depends(auth.current_user)):
         return {"saved": True}
 
 
+class MeterCorrection(Form):
+    vehicle_id: str = Field(min_length=1, max_length=150)
+    expected_km: int | None = Field(strict=True)
+    km: int = Field(strict=True, ge=0, le=10000000)
+    reason: str = Field(min_length=1, max_length=400)
+
+
+def can_correct_meter(role, user):
+    return role == "owner" or (
+        role == "fleet_manager" and user["role"] == "admin"
+        and auth.has_permission(user, "vehicle_maintenance_manage")
+    )
+
+
+def meter_reference(last_km, fallback):
+    if last_km is not None:
+        return last_km
+    return int(fallback) if fallback not in (None, "") else None
+
+
+@router.post("/cars/meter")
+def correct_meter(body: MeterCorrection, request: Request, user=Depends(auth.current_user)):
+    with db.tx() as c:
+        if not can_correct_meter(actor(c, user), user):
+            deny()
+        brand = user["brand_id"]
+
+        def perform():
+            car = vehicle(c, brand, body.vehicle_id)
+            previous = meter_reference(car["last_km"], car["details"].get("odometer_km"))
+            if previous != body.expected_km:
+                conflict("تغيّرت القراءة. حدّث الصفحة وراجع العداد قبل التصحيح.")
+            if previous == body.km:
+                invalid("القراءة مطابقة للمسجلة.")
+            if c.execute(
+                "SELECT 1 FROM fleet_missions WHERE vehicle_id=%s AND status='active'",
+                (body.vehicle_id,),
+            ).fetchone():
+                conflict("لا يمكن تصحيح العداد أثناء مهمة جارية.")
+            c.execute(
+                "UPDATE fleet_mission_cars SET last_km=%s WHERE vehicle_id=%s AND brand_id=%s",
+                (body.km, body.vehicle_id, brand),
+            )
+            db.audit(
+                c, user["id"], "fleet.mission.meter_corrected", "fleet_mission_car",
+                body.vehicle_id, {"brand_id": brand, "previous_km": previous,
+                                  "new_km": body.km, "reason": body.reason},
+            )
+            return {"vehicle_id": body.vehicle_id, "km": body.km}
+
+        return db.idempotent(
+            c, user["id"], request.headers.get("Idempotency-Key"),
+            "missions.meter", body.model_dump(), perform,
+        )
+
+
 @router.get("/workspace")
 def workspace(user=Depends(auth.current_user)):
     with db.tx() as c:
@@ -158,10 +214,11 @@ def workspace(user=Depends(auth.current_user)):
         if not lead:
             staff = [r for r in staff if r["id"] == user["id"]]
         cars = c.execute(
-            "SELECT m.*,v.plate,v.details->>'type' model,u.display_name holder FROM fleet_mission_cars m JOIN fleet_vehicles v ON v.id=m.vehicle_id LEFT JOIN users u ON u.id=m.key_holder WHERE m.brand_id=%s ORDER BY v.plate",
+            "SELECT m.*,v.plate,v.details->>'odometer_km' fallback_km,v.details->>'type' model,u.display_name holder FROM fleet_mission_cars m JOIN fleet_vehicles v ON v.id=m.vehicle_id LEFT JOIN users u ON u.id=m.key_holder WHERE m.brand_id=%s ORDER BY v.plate",
             (brand,),
         ).fetchall()
         for car in cars:
+            car["reference_km"] = meter_reference(car["last_km"], car.pop("fallback_km"))
             car["options"] = {
                 s["id"]: [
                     k
@@ -185,6 +242,7 @@ def workspace(user=Depends(auth.current_user)):
         ).fetchall()
         return {
             "role": role,
+            "can_correct_meter": can_correct_meter(role, user),
             "self": user["id"],
             "staff": staff,
             "kinds": policy.KINDS,
@@ -378,7 +436,7 @@ def transition(
                     check_available(c,m,target)
                     old = None if body.broken else body.km
                     new = None if body.incoming_broken else body.incoming_km
-                    for value,broken,floor in [(old,body.broken,max(m["start_km"] or 0,car["last_km"] or 0)),(new,body.incoming_broken,int(target["last_km"] or target["details"].get("odometer_km") or 0))]:
+                    for value,broken,floor in [(old,body.broken,max(m["start_km"] or 0,car["last_km"] or 0)),(new,body.incoming_broken,meter_reference(target["last_km"], target["details"].get("odometer_km")) or 0)]:
                         if not broken and (value is None or value < floor):
                             invalid("تحقق من قراءة العداد لكل سيارة.")
                     segment = dict(vehicle_id=car["vehicle_id"],plate=car["plate"],start=m["start_km"],end=old,at=now.isoformat(),reason=body.note,until=(now+timedelta(minutes=body.allocation_minutes)).isoformat())
@@ -420,15 +478,12 @@ def transition(
                 and (car["category"] == "permanent" or m["parent_id"])
             ):
                 check_available(c, m, car)
-                floor = (
-                    car["last_km"]
-                    if car["last_km"] is not None
-                    else car["details"].get("odometer_km")
-                )
-                if not body.broken and (
-                    body.km is None or floor is not None and body.km < int(floor)
-                ):
-                    invalid("أدخل قراءة عداد صحيحة.")
+                floor = meter_reference(car["last_km"], car["details"].get("odometer_km"))
+                if not body.broken:
+                    if body.km is None:
+                        invalid("أدخل قراءة عداد صحيحة.")
+                    if floor is not None and body.km < floor:
+                        invalid(f"آخر قراءة {floor} كم. إذا كانت خاطئة، اطلب من مسؤول السيارات تصحيحها ثم اضغط تأكيد مرة أخرى.")
                 if body.fuel is None or not body.inspection:
                     invalid("أكمل فحص السيارة ومستوى البنزين.")
                 c.execute(

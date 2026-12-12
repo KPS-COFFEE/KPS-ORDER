@@ -3,6 +3,8 @@ import uuid
 from datetime import timedelta
 from zipfile import ZipFile
 
+import pytest
+
 from app import (
     auth,
     db,
@@ -41,7 +43,8 @@ def test_vehicle_policy():
     assert not policy.allowed("internal", "assigned", "purchaser", "visit")
 
 
-def test_mission_lifecycle_and_reports(client, monkeypatch):
+@pytest.mark.parametrize("broken_meter", [True, False])
+def test_mission_lifecycle_and_reports(client, monkeypatch, broken_meter):
     people = [
         ("manager", "fleet_manager"),
         ("buyer", "purchaser"),
@@ -163,13 +166,54 @@ def test_mission_lifecycle_and_reports(client, monkeypatch):
         kind="supervision", employee_id="external", vehicle_id=car["vehicle_id"]
     )
     oid = post("orders", body).json()["id"]
-    assert (
-        post(
-            "orders/" + str(oid),
-            dict(action="start", inspection="سليمة", fuel=50, broken=True),
-        ).status_code
-        == 200
-    )
+    if broken_meter:
+        assert (
+            post(
+                "orders/" + str(oid),
+                dict(action="start", inspection="سليمة", fuel=50, broken=True),
+            ).status_code
+            == 200
+        )
+        return
+
+    path = "orders/" + str(oid)
+    start = dict(action="start", inspection="سليمة", fuel=50, km=192302)
+    vid = car["vehicle_id"]
+    with db.tx() as c:
+        c.execute("UPDATE fleet_mission_cars SET last_km=1923020 WHERE vehicle_id=%s", (vid,))
+    rejected = post(path, start)
+    assert rejected.status_code == 422 and "1923020" in rejected.text
+    correction = dict(vehicle_id=vid, expected_km=1923020, km=192302, reason="صفر زائد")
+    assert post("cars/meter", correction).status_code == 403
+    login("gm")
+    assert post("cars/meter", correction).status_code == 403
+    login("manager")
+    assert post("cars/meter", correction).status_code == 403
+
+    def fleet_admin():
+        app.dependency_overrides[auth.current_user] = lambda: {
+            "id": "manager", "brand_id": "kps", "role": "admin",
+            "permissions": ["vehicle_maintenance_manage", "fleet_active_swap"],
+        }
+
+    fleet_admin()
+    assert client.get("/api/fleet-missions/workspace").json()["can_correct_meter"]
+    assert post("cars/meter", dict(correction, reason="   ")).status_code == 422
+    assert post("cars/meter", correction).status_code == 200
+    assert post("cars/meter", dict(correction, km=100)).status_code == 409
+    with db.tx() as c:
+        rows = c.execute(
+            "SELECT actor_id,details FROM audit_events WHERE entity_id=%s AND action='fleet.mission.meter_corrected'",
+            (vid,),
+        ).fetchall()
+        assert len(rows) == 1 and rows[0]["actor_id"] == "manager"
+        assert rows[0]["details"] == dict(brand_id="kps", previous_km=1923020,
+                                           new_km=192302, reason="صفر زائد")
+    login("external")
+    assert post(path, dict(start, km=192301)).status_code == 422
+    assert post(path, start).status_code == 200
+    fleet_admin()
+    assert post("cars/meter", dict(correction, expected_km=192302, km=10)).status_code == 409
 
 
 def test_scheduled_director_mail(database, monkeypatch):

@@ -49,7 +49,10 @@ async function reload(){
  branches.hidden=!['supervisor_a','supervisor_b'].includes(data.role);
  if(!branches.hidden)branches.textContent='الفروع تحت إشرافك · '+data.branches.map(b=>b.branch_no+' '+b.name).join('، ');
  $('[data-tab=reports]').hidden=!lead;$('[data-tab=routes]').hidden=!director;
- $('#carCards').innerHTML=data.cars.map(c=>'<article>'+picture(c)+'<h3>'+safe(c.model||'سيارة')+'</h3>'+plate(c.plate)+'<p>'+safe(c.holder?'المفتاح مع '+c.holder:'المفتاح لدى الإدارة')+'</p></article>').join('')||'لا توجد سيارات متاحة.';
+ $('#carCards').innerHTML=data.cars.map(c=>'<article>'+picture(c)+'<h3>'+safe(c.model||'سيارة')+'</h3>'+plate(c.plate)+'<p>'+safe(c.holder?'المفتاح مع '+c.holder:'المفتاح لدى الإدارة')+'</p>'+
+   '<p>آخر قراءة للمهمات · '+safe(c.reference_km==null?'غير مسجلة':c.reference_km+' كم')+'</p>'+
+   (data.can_correct_meter?(data.missions.some(m=>m.vehicle_id===c.vehicle_id&&m.status==='active')?'<small>مهمة جارية</small>':'<button type="button" data-meter="'+safe(c.vehicle_id)+'">تصحيح العداد</button>'):'')+
+   '</article>').join('')||'لا توجد سيارات متاحة.';
  $('#orderCards').innerHTML=data.missions.map(m=>{
  const mine=m.employee_id===data.self,own=m.key_holder===m.employee_id,acts=[];
  if(lead&&!m.parent_id&&m.status==='approved')acts.push('amend');
@@ -127,6 +130,18 @@ formGuard($('#create'),async()=>{
  destination:C.destination.value,planned_minutes:+C.planned_minutes.value,scheduled_at:C.time.value+':00+03:00',stops:picks,...(lead && C.frequency.value!=='once'?{frequency:C.frequency.value,occurrences:Number(C.occurrences.value)}:{})}});
  $('#editor').close();await reload();},'#editorError');
 formGuard($('#routeForm'),async()=>{await api('/api/fleet-missions/routes/'+R.kind.value,{method:'PUT',body:{stops:routePicks}});await reload();$('#msg').textContent='حُفظت فروع الخط وترتيبها.';});
+function correctMeter(id){
+ const car=data.cars.find(c=>c.vehicle_id===id);
+ if(!car||!data.can_correct_meter)return;
+ selection={a:'correctMeter',car};
+ $('#actionTitle').textContent='تصحيح العداد · '+car.plate;
+ $('#actionError').textContent='';
+ $('#actionFields').innerHTML='<p>القراءة السابقة · '+safe(car.reference_km==null?'غير مسجلة':car.reference_km+' كم')+'</p>'+
+   '<label>القراءة الصحيحة (كم)<input type="number" inputmode="numeric" required min="0" max="10000000" name="km"></label>'+
+   '<label>سبب التصحيح<textarea required maxlength="400" name="reason"></textarea></label>'+
+   '<small>ستُعتمد القراءة للاستلام القادم دون تغيير المهمات السابقة.</small>';
+ $('#act').showModal();
+}
 function action(a,id){
  const m=data.missions.find(v=>v.id===id);selection={a,m};const car=data.cars.find(c=>c.vehicle_id===m.vehicle_id);
  $('#actionTitle').textContent=actions[a]+' · أمر '+id;$('#actionError').textContent='';
@@ -157,6 +172,16 @@ function action(a,id){
 }
 formGuard($('#actionForm'),async()=>{
  const {a,m}=selection,f=$('#actionForm').elements;
+ if(a==='correctMeter'){
+   const {car}=selection,reason=f.reason.value.trim();
+   if(!reason)throw Error('اكتب سبب التصحيح.');
+   await api('/api/fleet-missions/cars/meter',{method:'POST',body:{
+     vehicle_id:car.vehicle_id,expected_km:car.reference_km,km:Number(f.km.value),reason
+   }});
+   $('#act').close();
+   await reload();
+   return;
+ }
  await api('/api/fleet-missions/orders/'+m.id,{method:'POST',body:{action:a,...(['amend','replace'].includes(a)?{expected_vehicle:m.vehicle_id,vehicle_id:f.vehicle_id.value,employee_id:f.employee_id?.value||'',destination:f.destination?.value||'',incoming_km:f.incoming_km?.value?Number(f.incoming_km.value):null,incoming_broken:!!f.incoming_broken?.checked,allocation_minutes:Number(f.allocation_minutes?.value||60)}:{}),km:f.km?.value?+f.km.value:null,broken:!!f.broken?.checked,
  fuel:f.fuel?+f.fuel.value:null,inspection:f.inspection?f.inspection.value+(f.note?.value?' · '+f.note.value:''):'',note:f.note?.value||'',stop_id:m.stops.find(s=>s.state==='pending')?.id||''}});
  $('#act').close();await reload();},'#actionError');
@@ -177,6 +202,7 @@ async function download(mode){const fmt=mode==='share'?'pdf':mode,blob=await api
 C.employee_id.onchange=kinds;C.kind.onchange=cars;R.kind.onchange=initRoute;
 $('#newOrder').onclick=()=>{submitKey=null;newOrder();};
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.meter)correctMeter(b.dataset.meter);
  if(b.hasAttribute('data-close'))b.closest('dialog').close();if(b.dataset.tab)tab(b.dataset.tab);if(b.dataset.act)action(b.dataset.act,+b.dataset.id);if(b.dataset.export)download(b.dataset.export).catch(error);});
 $('#filters').onchange=e=>{if([F.group,F.day].includes(e.target))resetFilters();if(F.day.value)loadReport().catch(error);};
 (async()=>{const s=await api('/api/session');csrf=s.csrf_token;
