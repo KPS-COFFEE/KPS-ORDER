@@ -9,9 +9,11 @@
     let activeMenuCategory=null;
     const enbishan=user.brand_id==='enbishan'?window.KPSEnbishanMenu?.create(tr):null;
     let menuCategories=[['sweets','الحلا','Desserts'],['cold','المشروبات الباردة','Cold drinks'],['coffee','القهوة بأنواعها','Coffee'],['boxes','البوكسات','Boxes'],['thermal','المج الحراري','Thermal mugs'],['extras','الإضافات','Extras']];
+    if(user.brand_id==='kps')menuCategories.unshift(['new','✨ جديدنا','✨ New']);
     if(enbishan)menuCategories=enbishan.sections.map(ar=>[ar,ar,({"ورق العنب والملفوف":"Grape leaves & cabbage","المحاشي":"Stuffed vegetables","المقليات":"Fried bites","عنبيشن":"Enbishan","البوكسات":"Boxes","المسخن":"Musakhan","الفتة والموهيتو":"Fattah & Mojito","النودلز":"Noodles","المخبوزات":"Bakery","المشروبات":"Drinks"})[ar]||ar]);
     function menuCategory(product){
       if(enbishan)return enbishan.section({...product,brand_id:'enbishan'})||tr('أصناف أخرى','Other items');
+      if(user.brand_id==='kps'&&product.id==='kps-london-cake-combo')return 'new';
       const normalize=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/[\u064b-\u065f\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا');
       const name=normalize(product.name),category=normalize(product.category),both=name+' '+category;
       if(user.brand_id==='enbishan'){
@@ -188,7 +190,7 @@
         const counts=new Map(menuCategories.map(([key])=>[key,displayed.filter(p=>menuCategory(p)===key).length]));
         if(!counts.get(activeMenuCategory))activeMenuCategory=menuCategories.find(([key])=>counts.get(key))?.[0]||'sweets';
         const categories=form.querySelector('#staff-menu-categories');
-        categories.innerHTML=menuCategories.filter(([key])=>user.brand_id==='enbishan'?counts.get(key):key!=='extras'||counts.get(key)).map(([key,ar,en])=>`<button type="button" id="staff-menu-category-${key}" class="quiet${key===activeMenuCategory?' active':''}" data-menu-category="${key}" aria-pressed="${key===activeMenuCategory}" aria-controls="staff-menu"${counts.get(key)?'':' disabled'}>${esc(tr(ar,en))} <span>${counts.get(key)}</span></button>`).join('');
+        categories.innerHTML=menuCategories.filter(([key])=>user.brand_id==='enbishan'?counts.get(key):!['extras','new'].includes(key)||counts.get(key)).map(([key,ar,en])=>`<button type="button" id="staff-menu-category-${key}" class="quiet${key===activeMenuCategory?' active':''}" data-menu-category="${key}" aria-pressed="${key===activeMenuCategory}" aria-controls="staff-menu"${counts.get(key)?'':' disabled'}>${esc(tr(ar,en))} <span>${counts.get(key)}</span></button>`).join('');
         visibleProducts=displayed.filter(p=>menuCategory(p)===activeMenuCategory);
         form.querySelector('#staff-menu').setAttribute('aria-labelledby','staff-menu-category-'+activeMenuCategory);
         if(!visibleProducts.some(p=>p.id===select.value)&&visibleProducts.length){select.value=visibleProducts[0].id;form.elements.item_note.value='';drawOptions();}

@@ -36,6 +36,9 @@ def test_category_filters_five_cards_cart_and_brand_scope(static_customer, engin
         'thermal': {'kps-30', 'kps-31'}, 'extras': {'kps-35'},
     }
     if brand == 'kps':
+        products.append(dict(id='kps-london-cake-combo', name='كيكة لندن مع قهوة اليوم',
+                             category='✨ جديدنا', available=True, price_halalas=1550))
+        expected['new'] = {'kps-london-cake-combo'}
         assert set.union(*expected.values()) == {p['id'] for p in products}
     with sync_playwright() as p:
         browser = getattr(p, engine).launch()
@@ -84,7 +87,9 @@ def test_category_filters_five_cards_cart_and_brand_scope(static_customer, engin
                 '(grid)=>getComputedStyle(grid).gridTemplateColumns.split(" ").length') == (5 if width >= 640 else 2)
         else:
             buttons = page.locator('#staff-menu-categories [data-menu-category]')
-            expect(buttons).to_have_count(6)
+            expect(buttons).to_have_count(7)
+            expect(buttons.first).to_contain_text('جديدنا' if lang == 'ar' else 'New')
+            expect(page.locator('.staff-menu-photo[data-menu-add=kps-london-cake-combo]')).to_be_visible()
             positions = buttons.evaluate_all('(buttons)=>buttons.map(b=>b.getBoundingClientRect().top)')
             assert max(positions) - min(positions) <= 1, 'Category buttons must share a single row'
             for key, ids in expected.items():
