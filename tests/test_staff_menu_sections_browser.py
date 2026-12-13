@@ -28,14 +28,15 @@ def test_category_filters_five_cards_cart_and_brand_scope(static_customer, engin
         products = [dict(id=code, name=row['name'], category=row['category'],
                          available=True, price_halalas=1000)
                     for code, row in unique.items()]
-    expected = {
-        'sweets': {'kps-03', *(f'kps-{i:02}' for i in range(15, 25))},
-        'cold': {'kps-32', *(f'kps-{i:02}' for i in range(9, 15))},
-        'coffee': {'kps-01', 'kps-02', *(f'kps-{i:02}' for i in range(4, 9))},
-        'boxes': {'kps-33', 'kps-34', *(f'kps-{i:02}' for i in range(25, 30))},
-        'thermal': {'kps-30', 'kps-31'}, 'extras': {'kps-35'},
-    }
     if brand == 'kps':
+        products.insert(0,dict(id='kps-london-cake-combo', name='كيكة لندن مع قهوة اليوم',
+                               category='✨ جديدنا', available=True, price_halalas=1550))
+        products.append(dict(id='winter-test', name='سحلب', category='❄️ المشروبات الشتوية',
+                             available=True, price_halalas=650))
+        groups={'new':'✨ جديدنا','winter':'❄️ المشروبات الشتوية','best':'⭐ الأكثر مبيعاً',
+                'coffee':'☕ المشروبات','refreshers':'🍹 المنعشات','sweets':'🍪 السناكس والحلويات',
+                'extras':'🥤 الملحقات','boxes':'📦 بوكسات الضيافة','thermal':'☕ الأكواب الحرارية'}
+        expected={key:{p['id'] for p in products if p['category']==label} for key,label in groups.items()}
         assert set.union(*expected.values()) == {p['id'] for p in products}
     with sync_playwright() as p:
         browser = getattr(p, engine).launch()
@@ -84,7 +85,11 @@ def test_category_filters_five_cards_cart_and_brand_scope(static_customer, engin
                 '(grid)=>getComputedStyle(grid).gridTemplateColumns.split(" ").length') == (5 if width >= 640 else 2)
         else:
             buttons = page.locator('#staff-menu-categories [data-menu-category]')
-            expect(buttons).to_have_count(6)
+            expect(buttons).to_have_count(len(groups)+1)
+            assert buttons.evaluate_all('(bs)=>bs.map(b=>b.dataset.menuCategory)') == ['all',*groups]
+            expect(cards).to_have_count(len(products))
+            expect(buttons.first).to_contain_text('كل المنيو' if lang == 'ar' else 'Full menu')
+            expect(page.locator('.staff-menu-photo[data-menu-add=kps-london-cake-combo]')).to_be_visible()
             positions = buttons.evaluate_all('(buttons)=>buttons.map(b=>b.getBoundingClientRect().top)')
             assert max(positions) - min(positions) <= 1, 'Category buttons must share a single row'
             for key, ids in expected.items():
@@ -95,13 +100,13 @@ def test_category_filters_five_cards_cart_and_brand_scope(static_customer, engin
                 assert seen == ids
                 columns = page.locator('#staff-menu').evaluate('(grid)=>getComputedStyle(grid).gridTemplateColumns.split(" ").length')
                 assert columns == (5 if width >= 640 else 2)
-            page.locator('[data-menu-category=coffee]').click()
+            page.locator('[data-menu-category=best]').click()
             page.locator('.staff-menu-photo[data-menu-add=kps-02]').click(click_count=2)
             expect(page.locator('[data-product-count=kps-02]')).to_have_text('2')
             page.locator('[data-menu-category=sweets]').click()
-            page.locator('.staff-menu-photo[data-menu-add=kps-03]').click()
+            page.locator('.staff-menu-photo[data-menu-add=kps-15]').click()
             expect(page.locator('#staff-cart > div')).to_have_count(2)
-            page.locator('[data-menu-category=coffee]').click()
+            page.locator('[data-menu-category=best]').click()
             expect(page.locator('[data-product-count=kps-02]')).to_have_text('2')
             # Items are selected through their photo cards, with no visible dropdown.
             page.locator('[data-menu-category=thermal]').click()
