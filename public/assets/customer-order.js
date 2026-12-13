@@ -8,12 +8,39 @@
     const morning=Boolean(user.delivery_context),groupedMenu=['kps','enbishan'].includes(user.brand_id);
     let activeMenuCategory=null;
     const enbishan=user.brand_id==='enbishan'?window.KPSEnbishanMenu?.create(tr):null;
-    let menuCategories=[['sweets','الحلا','Desserts'],['cold','المشروبات الباردة','Cold drinks'],['coffee','القهوة بأنواعها','Coffee'],['boxes','البوكسات','Boxes'],['thermal','المج الحراري','Thermal mugs'],['extras','الإضافات','Extras']];
-    if(user.brand_id==='kps')menuCategories.unshift(['new','✨ جديدنا','✨ New']);
+    let menuCategories=[];
+    const kpsSections=new Map([
+      ['✨ جديدنا',['new','✨ New Arrivals']],
+      ['❄️ المشروبات الشتوية',['winter','❄️ Winter Drinks']],
+      ['⭐ الأكثر مبيعاً',['best','⭐ Best Sellers']],
+      ['☕ المشروبات',['coffee','☕ Drinks']],
+      ['🍹 المنعشات',['refreshers','🍹 Refreshers']],
+      ['🍪 السناكس والحلويات',['sweets','🍪 Snacks and Desserts']],
+      ['🥤 الملحقات',['extras','🥤 Extras']],
+      ['📦 بوكسات الضيافة',['boxes','📦 Sharing Boxes']],
+      ['☕ الأكواب الحرارية',['thermal','☕ Thermal Mugs']],
+    ]);
+    const kpsKeys=new Map();
+    function kpsCategories(items){
+      // Match the storefront's catalog order, placing winter just after arrivals.
+      const sections=[...new Set(items.map(p=>p.category).filter(Boolean))];
+      const winter=sections.indexOf('❄️ المشروبات الشتوية');
+      if(winter>=0){
+        sections.splice(winter,1);
+        sections.splice(sections.indexOf('✨ جديدنا')+1,0,'❄️ المشروبات الشتوية');
+      }
+      kpsKeys.clear();
+      return [['all','كل المنيو','Full menu'],...sections.map((section,index)=>{
+        const item=items.find(p=>p.category===section);
+        const [key,english]=kpsSections.get(section)||['section-'+index,section];
+        kpsKeys.set(section,key);
+        return [key,section,item.category_en||item.translations?.en?.category||english];
+      })];
+    }
     if(enbishan)menuCategories=enbishan.sections.map(ar=>[ar,ar,({"ورق العنب والملفوف":"Grape leaves & cabbage","المحاشي":"Stuffed vegetables","المقليات":"Fried bites","عنبيشن":"Enbishan","البوكسات":"Boxes","المسخن":"Musakhan","الفتة والموهيتو":"Fattah & Mojito","النودلز":"Noodles","المخبوزات":"Bakery","المشروبات":"Drinks"})[ar]||ar]);
     function menuCategory(product){
       if(enbishan)return enbishan.section({...product,brand_id:'enbishan'})||tr('أصناف أخرى','Other items');
-      if(user.brand_id==='kps'&&product.id==='kps-london-cake-combo')return 'new';
+      if(user.brand_id==='kps')return kpsKeys.get(product.category);
       const normalize=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/[\u064b-\u065f\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا');
       const name=normalize(product.name),category=normalize(product.category),both=name+' '+category;
       if(user.brand_id==='enbishan'){
@@ -27,13 +54,7 @@
         if(/مشروبات|beverage|drink/.test(category))return 'drinks';
         return 'other';
       }
-      if(/حراري|thermal|tumbler|\bmug\b/.test(both))return 'thermal';
-      if(/بوكس|\bbox(?:es)?\b|bundle/.test(both))return 'boxes';
-      if(/حلوي|حلو|سناكس|dessert|sweet|snack|bakery/.test(category))return 'sweets';
-      if(/قهو|coffee|v\s*60|كولد\s*برو|cold\s*brew|اسبريسو|espresso|لاتيه|latte|كابتشينو|cappuccino|موكا|mocha|امريكانو|americano/.test(both))return 'coffee';
-      if(/كوكيز|cookie|كيك|cake|براوني|brownie|سينابون|cinnabon|تيراميسو|tiramisu|ترايفل|trifle|كروسان|croissant|كرانش|crunch|كوكونت|coconut/.test(name))return 'sweets';
-      if(/مشروبات|منعشات|beverage|drink|ماء|water|موهيتو|mojito|ماتشا|matcha|سموذي|smoothie|كركديه|شوكليت|chocolate|ايس\s*تي|ice[d]?\s*tea/.test(both))return 'cold';
-      return 'extras';
+      return 'other';
     }
     const current=(ctx.priorDelivery||complimentary&&canApprove)?{shifts:[]}:await api('/api/shifts/current');
     const covered=new Set(ctx.priorDelivery?ctx.priorBranchIds:(current.shifts||[]).filter(s=>s.user_id===user.id&&s.kind==='manager'&&s.status==='open').flatMap(s=>s.branch_ids||[]));
@@ -187,17 +208,19 @@
     function drawMenu(){
       const displayed=displayProducts();let visibleProducts=displayed;if(enbishan)for(const p of displayed){const category=menuCategory(p);if(!menuCategories.some(([key])=>key===category))menuCategories.push([category,category,category]);}
       if(groupedMenu){
-        const counts=new Map(menuCategories.map(([key])=>[key,displayed.filter(p=>menuCategory(p)===key).length]));
-        if(!counts.get(activeMenuCategory))activeMenuCategory=menuCategories.find(([key])=>counts.get(key))?.[0]||'sweets';
+        if(user.brand_id==='kps')menuCategories=kpsCategories(displayed);
+        const matches=(p,key)=>key==='all'||menuCategory(p)===key;
+        const counts=new Map(menuCategories.map(([key])=>[key,displayed.filter(p=>matches(p,key)).length]));
+        if(!counts.get(activeMenuCategory))activeMenuCategory=menuCategories.find(([key])=>counts.get(key))?.[0]||'all';
         const categories=form.querySelector('#staff-menu-categories');
-        categories.innerHTML=menuCategories.filter(([key])=>user.brand_id==='enbishan'?counts.get(key):!['extras','new'].includes(key)||counts.get(key)).map(([key,ar,en])=>`<button type="button" id="staff-menu-category-${key}" class="quiet${key===activeMenuCategory?' active':''}" data-menu-category="${key}" aria-pressed="${key===activeMenuCategory}" aria-controls="staff-menu"${counts.get(key)?'':' disabled'}>${esc(tr(ar,en))} <span>${counts.get(key)}</span></button>`).join('');
-        visibleProducts=displayed.filter(p=>menuCategory(p)===activeMenuCategory);
+        categories.innerHTML=menuCategories.filter(([key])=>counts.get(key)).map(([key,ar,en])=>`<button type="button" id="staff-menu-category-${key}" class="quiet${key===activeMenuCategory?' active':''}" data-menu-category="${key}" aria-pressed="${key===activeMenuCategory}" aria-controls="staff-menu"${counts.get(key)?'':' disabled'}>${esc(tr(ar,en))} <span>${counts.get(key)}</span></button>`).join('');
+        visibleProducts=displayed.filter(p=>matches(p,activeMenuCategory));
         form.querySelector('#staff-menu').setAttribute('aria-labelledby','staff-menu-category-'+activeMenuCategory);
         if(!visibleProducts.some(p=>p.id===select.value)&&visibleProducts.length){select.value=visibleProducts[0].id;form.elements.item_note.value='';drawOptions();}
       }
       form.querySelector('#staff-menu').innerHTML=visibleProducts.map(p=>{const photo=photoUrl(enbishan?enbishan.cover({...p,brand_id:'enbishan'}).image_url:p.image_url);return `<article class="staff-menu-card"><button type="button" class="staff-menu-photo quiet" data-menu-add="${esc(p.id)}" aria-label="${esc(tr('إضافة حبة من ','Add one ')+p.name)}">${photo?`<img src="${esc(photo)}" alt="${esc(p.name)}" loading="lazy">`:`<span>${esc(p.name)}</span>`}</button><strong>${esc(p.name)}</strong>${enbishan?`<p class="staff-menu-description">${esc(enbishan.describe({...p,brand_id:'enbishan'}))}</p>`:''}<span>${enbishan&&(mahashiFamily(p).length>1||(productGroups(p).find(g=>g.code==='SIZE')?.values||[]).length>1)?esc(tr('يبدأ من ','From ')):''}${esc(money(cardPrice(p)))}</span><div class="staff-menu-quantity"><button type="button" class="quiet" data-menu-minus="${esc(p.id)}" aria-label="${esc(tr('إنقاص حبة من ','Remove one ')+p.name)}">−</button><output data-product-count="${esc(p.id)}" aria-live="polite">0</output><button type="button" class="quiet" data-menu-add="${esc(p.id)}" aria-label="${esc(tr('زيادة حبة من ','Increase one ')+p.name)}">+</button></div></article>`;}).join('');updateCounts();}
     function updateCounts(){for(const count of form.querySelectorAll('[data-product-count]'))count.textContent=String(cart.filter(item=>(item.product_id===count.dataset.productCount||(enbishan?.mahashiIds.includes(count.dataset.productCount)&&enbishan.mahashiIds.includes(item.product_id)))).reduce((sum,item)=>sum+item.quantity,0));}
-    async function load(){const seq=++sequence;add.disabled=true;select.disabled=true;form.querySelector('#staff-menu').replaceChildren();form.querySelector('#staff-menu-categories').replaceChildren();try{const d=await api(`/api/catalog?brand_id=${encodeURIComponent(user.brand_id)}&branch_id=${encodeURIComponent(form.elements.branch_id.value)}&service=delivery`);if(seq!==sequence||!form.isConnected)return;products=d.products.filter(p=>p.available);select.innerHTML=products.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} — ${esc(money(p.price_halalas))}</option>`).join('');drawOptions();drawMenu();}catch(e){if(seq===sequence)fail(e);}finally{if(seq===sequence)select.disabled=false;}}
+    async function load(){const seq=++sequence;add.disabled=true;select.disabled=true;form.querySelector('#staff-menu').replaceChildren();form.querySelector('#staff-menu-categories').replaceChildren();try{const d=await api(`/api/catalog?brand_id=${encodeURIComponent(user.brand_id)}&branch_id=${encodeURIComponent(form.elements.branch_id.value)}&service=delivery`);if(seq!==sequence||!form.isConnected)return;products=d.products.filter(p=>p.available);if(user.brand_id==='kps')activeMenuCategory='all';select.innerHTML=products.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} — ${esc(money(p.price_halalas))}</option>`).join('');drawOptions();drawMenu();}catch(e){if(seq===sequence)fail(e);}finally{if(seq===sequence)select.disabled=false;}}
     function drawCart(){form.querySelector('#staff-cart').innerHTML=cart.map((item,i)=>`<div class="actions"><span>${esc(item.label)} × ${item.quantity}${item.note?` · ${esc(item.note)}`:''}</span><button type="button" class="quiet" data-cart-minus="${i}" aria-label="${esc(tr('إنقاص ','Decrease ')+item.label)}">−</button><button type="button" class="quiet" data-cart-plus="${i}" aria-label="${esc(tr('زيادة ','Increase ')+item.label)}">+</button><button type="button" class="quiet" data-remove="${i}">${esc(tr('حذف','Remove'))}</button></div>`).join('');updateCounts();invalidate();}
     function selectedItem(quantity){const p=products.find(p=>p.id===select.value);if(!p)throw new Error(tr('اختر الصنف.','Select an item.'));if(!Number.isInteger(quantity)||quantity<1||quantity>50)throw new Error(tr('الكمية من 1 إلى 50.','Quantity must be 1–50.'));const choices={},labels=[];for(const [i,g] of productGroups(p).entries()){const selected=[...options.querySelectorAll(`[data-group="${i}"]:checked`)].map(x=>x.value);if(selected.length<(g.min_select??(g.required===false?0:1))||selected.length>(g.max_select??1)){options.focus();throw new Error(tr('راجع اختيارات ','Check selections for ')+g.name);}if(enbishan&&g.code.startsWith('CHOICE_')&&Object.entries(choices).some(([code,values])=>code.startsWith('CHOICE_')&&values.some(v=>selected.includes(v))))throw new Error(tr('اختر ٣ أنواع مختلفة من المحاشي.','Choose 3 different stuffed vegetables.'));choices[g.code||g.id]=selected;labels.push(...selected.map(code=>g.values.find(v=>(v.code||v.id)===code)?.name||code));}return {product_id:p.id,quantity,units:Array.from({length:quantity},()=>({options:structuredClone(choices)})),note:form.elements.item_note.value,label:p.name+(labels.length?' · '+labels.join(' / '):'')};}
     function sameVariant(a,b){return a.product_id===b.product_id&&a.note===b.note&&JSON.stringify(a.units[0].options)===JSON.stringify(b.units[0].options);}
