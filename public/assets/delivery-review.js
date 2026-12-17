@@ -15,17 +15,21 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
       { timeZone: "Asia/Riyadh", dateStyle: "short", timeStyle: "short" },
     );
   const metrics = (m) =>
-    m.odometer_km != null
-      ? safe(m.odometer_km)
-      : `${tr("البداية", "Start")} ${safe(m.start_odometer)} · ${tr("النهاية", "End")} ${safe(m.end_odometer)} · ${safe(m.liters)} ${tr("لتر", "L")}`;
+    "capacity" in m
+      ? tr("سعة الخزان", "Capacity") + " " + safe(m.capacity)
+      : m.odometer_km != null
+        ? safe(m.odometer_km)
+        : `${tr("البداية", "Start")} ${safe(m.start_odometer)} · ${tr("النهاية", "End")} ${safe(m.end_odometer)} · ${safe(m.liters)} ${tr("لتر", "L")}`;
   const label = (a) =>
     ({
-      reading: tr("اعتماد قراءة","Reading approved"),review: tr("مراجعة واعتماد", "Review and approve"),
+      reading: tr("اعتماد قراءة", "Reading approved"),
+      review: tr("مراجعة واعتماد", "Review and approve"),
       reject: tr("رفض مع توضيح", "Reject with reason"),
       correct: tr("تصحيح واعتماد", "Correct and approve"),
       meter: tr("اعتماد العداد الحالي", "Approve current reading"),
       fuel: tr("البنزين", "Fuel"),
       other: tr("أخرى", "Other"),
+      "fleet.tank": tr("سعة الخزان", "Tank size"),
       "fleet.odometer": tr("اعتماد عداد", "Meter approval"),
       "vehicle_log.correct": tr("تعديل سجل", "Record edit"),
     })[a] || a;
@@ -70,7 +74,11 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
             actions = [];
           if (r?.status === "closed" && !r.multi_vehicle)
             actions.push("correct");
-          if (q?.category==="meter" && (r?.status === "open" || !q.shift_id)) actions.push("meter");
+          if (
+            q?.category === "meter" &&
+            (["open", "closing"].includes(r?.status) || !q.shift_id)
+          )
+            actions.push("meter");
           if (r?.status === "closed" && (!r.last_review || q))
             actions.push("review");
           if (q) actions.push("reject");
@@ -99,7 +107,7 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
             m.actual_distance > 1000 && tr("مسافة مرتفعة", "High distance"),
             m.fuel_alert && tr("راجع المبلغ والكمية", "Check cost and litres"),
           ].filter(Boolean);
-          return `<details class="panel"><summary>${safe(r.day)} · ${safe(r.driver_name)} · ${safe(r.plate)} · ${r.last_review ? tr("تمت المراجعة", "Reviewed") : tr("بانتظار المراجعة", "Pending")} ${alerts.join(" · ")}</summary><p>${metrics(m)} · ${safe(m.actual_distance)} ${tr("كم", "km")} · ${safe(r.amount)} ${tr("ريال","SAR")} · ${safe(r.deliveries)} ${tr("توصيلة بالوردية", "shift deliveries")}</p>${controls(r, null)}</details>`;
+          return `<details class="panel"><summary>${safe(r.day)} · ${safe(r.driver_name)} · ${safe(r.plate)} · ${r.last_review ? tr("تمت المراجعة", "Reviewed") : tr("بانتظار المراجعة", "Pending")} ${alerts.join(" · ")}</summary><p>${metrics(m)} · ${safe(m.actual_distance)} ${tr("كم", "km")} · ${safe(r.amount)} ${tr("ريال", "SAR")} · ${safe(r.deliveries)} ${tr("توصيلة بالوردية", "shift deliveries")}</p>${controls(r, null)}</details>`;
         });
         const history = d.history || [],
           totals = new Map();
@@ -110,7 +118,7 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
             checks: 0,
             denied: 0,
           };
-          if (["review","reading"].includes(h.action)) v.checks++;
+          if (["review", "reading"].includes(h.action)) v.checks++;
           else if (h.action === "reject") v.denied++;
           else v.edits++;
           totals.set(h.actor_id, v);
@@ -121,7 +129,13 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
  ${[...totals.values()].map((v) => `<p><strong>${safe(v.name)}</strong> · ${tr("تعديلات", "Edits")} ${v.edits} · ${tr("مراجعات دون تعديل", "Reviews")} ${v.checks} · ${tr("رفض", "Rejected")} ${v.denied}</p>`).join("")}
  ${history.map((h) => `<article class="panel"><b>${safe(h.actor_name)} · ${safe(label(h.action))}</b><p>${safe(when(h.created_at))} · ${safe(h.driver_name)} · ${safe(h.plate)}</p><p>${tr("قبل", "Before")} ${metrics(h.original)}<br>${tr("بعد", "After")} ${metrics(h.approved)}</p>${safe(h.reason)}</article>`).join("")}</details>`
             : "";
+        const vehicles = new Map(d.rows.map((r) => [r.vehicle_id, r]));
+        const tanks =
+          driver || !vehicles.size
+            ? ""
+            : `<details class="panel"><summary>${tr("سعات خزانات السيارات", "Vehicle fuel capacities")}</summary><p>${tr("اعتمد السعة من مواصفات المركبة. عند غيابها يطبق حد احترازي 100 لتر.", "Use verified tank specifications. Without a value the input limit is 100 L.")}</p><form data-tank class="stack"><select name="car" required>${[...vehicles.values()].map((r) => `<option value="${items.push(r) - 1}">${safe(r.plate)} · ${safe(r.capacity)} L</option>`).join("")}</select><label>${tr("السعة باللتر", "Tank litres")}<input name="liters" type="number" min="1" max="100" required></label><label>${tr("مرجع السعة", "Specification source")}<input name="source" minlength="3" maxlength="300" required></label><button type="submit">${tr("اعتماد السعة", "Confirm capacity")}</button></form></details>`;
         root.innerHTML =
+          tanks +
           filters +
           form +
           report +
@@ -165,7 +179,15 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
         return load("?" + new URLSearchParams(fd));
       b.disabled = true;
       try {
-        if (f.hasAttribute("data-issue")) {
+        if (f.hasAttribute("data-tank")) {
+          const car = items[v.car];
+          await mutation(base + "/tank", {
+            vehicle_id: car.vehicle_id,
+            revision: Number(car.card_revision),
+            liters: Number(v.liters),
+            source: v.source,
+          });
+        } else if (f.hasAttribute("data-issue")) {
           const r = items[v.record];
           await mutation(base + "/issues", {
             shift_id: r.shift_id || null,

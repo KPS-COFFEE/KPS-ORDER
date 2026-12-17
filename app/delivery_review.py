@@ -12,6 +12,22 @@ from . import auth, db, driver_checks, fleet, fleet_management
 router = APIRouter(prefix="/api/driver-checks/review", tags=["delivery-review"])
 
 
+def flag_missing_receipt(c, shift, log):
+    c.execute(
+        """INSERT INTO delivery_vehicle_cases(id,brand_id,driver_id,vehicle_id,shift_id,category,message)
+        SELECT %s,brand_id,%s,id,%s,'fuel',%s FROM fleet_vehicles WHERE brand_id=%s AND plate_key=%s
+        ON CONFLICT DO NOTHING""",
+        (
+            db.new_id("dvi_"),
+            shift["user_id"],
+            shift["id"],
+            "تنبيه آلي لمطابقة فاتورة أو مبلغ مفقود / Missing amount or receipt",
+            shift["brand_id"],
+            fleet_management.plate(log.get("vehicle")),
+        ),
+    )
+
+
 def require_reviewer(c, user):
     if user["role"] == "owner":
         return
@@ -107,12 +123,12 @@ def records(c, user, lo, hi, single=None):
         clauses += ["s.id=%s", "v.id=%s", "s.user_id=%s"]
         args.extend(single)
     else:
-        clauses.append("""(s.reporting_operational_date BETWEEN %s AND %s OR s.status='open' OR EXISTS(
+        clauses.append("""(s.reporting_operational_date BETWEEN %s AND %s OR s.status IN ('open','closing') OR EXISTS(
           SELECT 1 FROM delivery_vehicle_cases q WHERE q.shift_id=s.id AND q.vehicle_id=v.id AND q.decision_id IS NULL))""")
         args.extend([lo, hi])
     sql = (
         """SELECT s.user_id driver_id,s.id shift_id,u.display_name driver_name,v.id vehicle_id,v.plate,
-        s.status,s.reporting_operational_date AS day,l.revision,l.multi_vehicle,l.segment_no,
+        v.details->>'tank_liters' AS capacity,s.status,s.reporting_operational_date AS day,l.revision,l.multi_vehicle,l.segment_no,
         md5(s.vehicle_log::text) log_version,coalesce(v.details->>'management_revision','0') card_revision,
         coalesce(correction.after_metrics,l.metrics) metrics,
         (SELECT count(*) FROM effective_driver_tasks t WHERE t.shift_id=s.id AND t.status='delivered') deliveries,
@@ -380,7 +396,7 @@ def apply(c, user, b):
         if b.meter is None or not b.case_id or q["category"] != "meter":
             stale()
         if sid:
-            d, s, v = driver_checks.target(c, user, did)
+            d, s, v = driver_checks.target(c, user, did, allow_closing=True)
             if s["id"] != sid or v["id"] != vid:
                 stale()
             before = {
@@ -451,7 +467,7 @@ def history(c, user, lo, hi):
         LEFT JOIN shifts s ON s.id=a.entity_id AND a.action='vehicle_log.correct'
         LEFT JOIN users d ON d.id=s.user_id
         LEFT JOIN users dr ON dr.id=a.details->>'driver_id'
-        WHERE a.action IN ('fleet.odometer','vehicle_log.correct') AND v.brand_id=%s
+        WHERE a.action IN ('fleet.odometer','vehicle_log.correct','fleet.tank') AND v.brand_id=%s
         AND a.created_at >= (%s::date::timestamp AT TIME ZONE 'Asia/Riyadh')
         AND a.created_at < ((%s::date+1)::timestamp AT TIME ZONE 'Asia/Riyadh')""",
         (user["brand_id"], lo, hi),
@@ -459,6 +475,10 @@ def history(c, user, lo, hi):
     for e in events:
         data = e.pop("details")
         e["reason"] = data.get("reason")
+        if e["action"] == "fleet.tank":
+            e["original"] = {"capacity": data.get("old_capacity")}
+            e["approved"] = {"capacity": data["new_capacity"]}
+            continue
         if e["action"] == "fleet.odometer" and not data.get("reason"):
             e["action"] = "reading"
         e["original"] = (
@@ -500,3 +520,70 @@ def pending(user=Depends(auth.current_user)):
             [user["brand_id"], *args],
         ).fetchone()["n"]
         return {"enabled": True, "pending": n}
+
+
+class Tank(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    vehicle_id: str
+    revision: StrictInt = Field(ge=0)
+    liters: StrictInt = Field(ge=1, le=100)
+    source: str = Field(min_length=3, max_length=300, pattern=r"^[^\x00]+$")
+
+
+@router.post("/tank")
+def tank(body: Tank, request: Request, user=Depends(auth.current_user)):
+    with db.tx() as c:
+        require_reviewer(c, user)
+
+        def save():
+            v = c.execute(
+                "SELECT * FROM fleet_vehicles WHERE id=%s AND brand_id=%s FOR UPDATE",
+                (body.vehicle_id, user["brand_id"]),
+            ).fetchone()
+            drivers = c.execute(
+                "SELECT * FROM users WHERE brand_id=%s AND role='driver'",
+                (user["brand_id"],),
+            ).fetchall()
+            if (
+                not v
+                or not fleet_management.car_scope(c, user, v, drivers)
+                or int(v["details"].get("management_revision", 0)) != body.revision
+            ):
+                stale()
+            before = v["details"].get("tank_liters")
+            if before == body.liters:
+                stale()
+            c.execute(
+                "UPDATE fleet_vehicles SET details=details||%s WHERE id=%s",
+                (
+                    db.json(
+                        {
+                            "tank_liters": body.liters,
+                            "management_revision": body.revision + 1,
+                        }
+                    ),
+                    body.vehicle_id,
+                ),
+            )
+            db.audit(
+                c,
+                user["id"],
+                "fleet.tank",
+                "vehicle",
+                body.vehicle_id,
+                {
+                    "reason": body.source,
+                    "old_capacity": before,
+                    "new_capacity": body.liters,
+                },
+            )
+            return {"vehicle_id": body.vehicle_id, "liters": body.liters}
+
+        return db.idempotent(
+            c,
+            user["id"],
+            request.headers.get("Idempotency-Key"),
+            "delivery.tank:" + user["brand_id"],
+            body.model_dump(),
+            save,
+        )

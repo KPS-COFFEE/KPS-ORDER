@@ -37,11 +37,11 @@ def lock_fleet(c,user):
     c.execute("SELECT id FROM shifts WHERE brand_id=%s AND kind='driver' AND status IN ('open','closing') ORDER BY id FOR UPDATE",(user['brand_id'],)).fetchall()
     c.execute('SELECT id FROM fleet_vehicles WHERE brand_id=%s ORDER BY id FOR UPDATE',(user['brand_id'],)).fetchall()
 
-def target(c,user,driver_id):
+def target(c,user,driver_id,*,allow_closing=False):
     d=c.execute("SELECT * FROM users WHERE id=%s AND brand_id=%s AND role='driver' AND active",(driver_id,user['brand_id'])).fetchone()
     if not d or not d['branch_ids'] or (user['role']=='driver' and d['id']!=user['id']) or (user['role']!='driver' and not fleet_management.driver_scope(user,d)):
         raise db.error(404,'CHECK_SCOPE','السائق خارج النطاق / Driver unavailable')
-    s=c.execute("SELECT * FROM shifts WHERE user_id=%s AND brand_id=%s AND kind='driver' AND status='open'",(driver_id,user['brand_id'])).fetchone()
+    s=c.execute("SELECT * FROM shifts WHERE user_id=%s AND brand_id=%s AND kind='driver' AND (status='open' OR (%s AND status='closing')) ORDER BY opened_at DESC LIMIT 1",(driver_id,user['brand_id'],allow_closing)).fetchone()
     if not s or not s['branch_ids'] or (user['role']!='owner' and not set(s['branch_ids'])<=set(user['branch_ids'])):
         raise db.error(409,'CHECK_SHIFT','يلزم شفت مفتوح ضمن نطاقك / An authorized open shift is required')
     log=s.get('vehicle_log') or {}
@@ -154,7 +154,10 @@ def reply(rid:str,body:Reply,request:Request,user=Depends(auth.current_user)):
 
 def save_odometer(c,user,d,s,v,value,reason,source,observed_at):
     from .delivery_review import require_reviewer
-    require_reviewer(c,user)
+    # Existing maintenance delegation remains in force for brands without a designated reviewer.
+    if c.execute("SELECT 1 FROM delivery_vehicle_reviewers WHERE brand_id=%s",(user['brand_id'],)).fetchone():
+        require_reviewer(c,user)
+    else:manager(user)
     log=dict(s['vehicle_log']);details=v['details'];old=details.get('odometer_km')
     last=details.get('odometer_checkpoint',{})
     readings=[log.get('start') or {},log.get('fuel_readiness') or {},*log.get('refuels',[])]

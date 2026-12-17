@@ -285,7 +285,8 @@ def correct(vid:str,sid:str,body:Correction,request:Request,user=Depends(access)
         row=log_access(c,user,vid,sid,True)
         def perform():
             from .delivery_review import require_reviewer
-            require_reviewer(c,user)
+            if c.execute("SELECT 1 FROM delivery_vehicle_reviewers WHERE brand_id=%s",(user['brand_id'],)).fetchone():
+                require_reviewer(c,user)
             return correct_locked(c,user,vid,sid,row,body)
         return db.idempotent(c,user['id'],request.headers.get('Idempotency-Key'),'vehicle_log.correct:'+sid,body.model_dump(mode='json'),perform)
 
