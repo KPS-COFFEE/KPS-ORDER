@@ -68,18 +68,19 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
           driver && options.length
             ? `<form data-issue class="stack"><label>${tr("السيارة والوردية", "Vehicle and shift")}<select name="record">${options.join("")}</select></label><label>${tr("نوع الإشكال", "Issue")}<select name="category"><option value="meter">${tr("العداد", "Meter")}</option><option value="fuel">${label("fuel")}</option><option value="other">${label("other")}</option></select></label><label>${tr("اشرح المشكلة واكتب القراءة الصحيحة أو بيانات الفاتورة", "Explain and enter the reading or receipt details")}<textarea name="message" required minlength="3" maxlength="700"></textarea></label><button type="submit">${tr("رفع لفوزي", "Send to Fawzi")}</button></form>`
             : "";
+        const ended = r => ["submitted", "closed"].includes(r?.status);
         function controls(r, q) {
           if (driver || q?.decision_id) return "";
           const i = items.push({ r, q }) - 1,
             actions = [];
-          if (r?.status === "closed" && !r.multi_vehicle)
+          if (ended(r) && !r.multi_vehicle)
             actions.push("correct");
           if (
             q?.category === "meter" &&
             (["open", "closing"].includes(r?.status) || !q.shift_id)
           )
             actions.push("meter");
-          if (r?.status === "closed" && (!r.last_review || q))
+          if (ended(r) && (!r.last_review || q))
             actions.push("review");
           if (q) actions.push("reject");
           return `<div data-item="${i}">${actions.map((a) => btn(a, label(a))).join(" ")}<div data-edit></div></div>`;
@@ -90,9 +91,13 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
           );
           return `<article class="panel"><strong>${safe(q.driver_name)} · ${safe(q.plate)} · ${safe(when(q.created_at))}</strong><p>${q.category === "meter" ? tr("العداد", "Meter") : label(q.category)} — ${safe(q.message)}</p>${r ? safe(r.day) + " · " + metrics(r.metrics) : ""}<p>${q.decision_id ? safe(label(q.action)) + " · " + safe(q.actor_name) + " · " + safe(q.reason) + " · " + safe(when(q.decided_at)) : tr("بانتظار فوزي", "Pending review")}</p>${controls(r, q)}</article>`;
         });
-        const list = d.rows.filter(
-          (r) => r.day >= d.start && r.day <= d.end && r.status === "closed",
-        );
+        const period = d.rows.filter(r => r.day >= d.start && r.day <= d.end);
+        const list = period.filter(ended);
+        const active = period.filter(r => !ended(r));
+        const submitted = list.filter(r => r.status === "submitted").length;
+        const names = [...new Map(period.map(r => [r.driver_id, r.driver_name]))];
+        const picker = `<label>${tr("تصفية الورديات بالسائق", "Filter shifts by driver")}<select data-person><option value="">${tr("جميع السائقين", "All drivers")}</option>${names.map(([id,name]) => `<option value="${safe(id)}">${safe(name)}</option>`).join("")}</select></label>`;
+        const current = `<details><summary>${tr("مفتوحة أو قيد الإقفال", "Open or closing")} (${active.length})</summary>${active.map(r => `<p data-driver="${safe(r.driver_id)}">${safe(r.day)} · ${safe(r.driver_name)} · ${safe(r.plate)} · ${metrics(r.metrics)}</p>`).join("")}</details>`;
         const outstanding = list.filter((r) => !r.last_review);
         const daily = list.map((r) => {
           const m = r.metrics;
@@ -107,7 +112,7 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
             m.actual_distance > 1000 && tr("مسافة مرتفعة", "High distance"),
             m.fuel_alert && tr("راجع المبلغ والكمية", "Check cost and litres"),
           ].filter(Boolean);
-          return `<details class="panel"><summary>${safe(r.day)} · ${safe(r.driver_name)} · ${safe(r.plate)} · ${r.last_review ? tr("تمت المراجعة", "Reviewed") : tr("بانتظار المراجعة", "Pending")} ${alerts.join(" · ")}</summary><p>${metrics(m)} · ${safe(m.actual_distance)} ${tr("كم", "km")} · ${safe(r.amount)} ${tr("ريال", "SAR")} · ${safe(r.deliveries)} ${tr("توصيلة بالوردية", "shift deliveries")}</p>${controls(r, null)}</details>`;
+          return `<details class="panel" data-driver="${safe(r.driver_id)}"><summary>${safe(r.day)} · ${safe(r.driver_name)} · ${safe(r.plate)} · ${r.status === "submitted" ? tr("مرسلة", "Submitted") : tr("مقفلة", "Closed")} · ${r.last_review ? tr("تمت المراجعة", "Reviewed") : tr("بانتظار المراجعة", "Pending")} ${alerts.join(" · ")}</summary><p>${metrics(m)} · ${safe(m.actual_distance)} ${tr("كم", "km")} · ${safe(r.amount)} ${tr("ريال", "SAR")} · ${safe(r.deliveries)} ${tr("توصيلة بالوردية", "shift deliveries")}</p>${controls(r, null)}</details>`;
         });
         const history = d.history || [],
           totals = new Map();
@@ -144,7 +149,13 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
           (driver
             ? ""
             : `<h3>${tr("وردية بانتظار المراجعة", "Pending shifts")} ${outstanding.length} / ${list.length}</h3>` +
-              daily.join(""));
+              `<p>${tr("مرسلة", "Submitted")} ${submitted} · ${tr("مقفلة", "Closed")} ${list.length-submitted} · ${tr("اعتماد المركبة لا يغيّر التقفيلة المالية.", "Vehicle approval does not settle cash.")}</p>` +
+              picker + current + daily.join(""));
+        const person = root.querySelector("[data-person]");
+        if (person) person.onchange = () => {
+          for (const el of root.querySelectorAll("[data-driver]"))
+            el.hidden = !!person.value && el.dataset.driver !== person.value;
+        };
       } catch (e) {
         if (root.isConnected) error(e);
       } finally {
