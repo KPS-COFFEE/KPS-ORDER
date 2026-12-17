@@ -17,10 +17,10 @@ def seed(c,sid,plate,day,driver='ops-driver',km=210,liters=21,full=True,state='c
          'refuels':[{'liters':str(liters),'odometer_km':1000+km,'recorded_at':ended.isoformat()}]}
     if inspection_issue:
         log['start']['checks']['brakes']='issue';log['start']['notes']='TEST ONLY inspection fault'
-    if state=='closed':log['end']={'odometer_km':1000+km,'fuel_percent':100,'checks':{k:'ok' for k in CHECKS},'recorded_at':ended.isoformat()}
+    if state in ('submitted','closed'):log['end']={'odometer_km':1000+km,'fuel_percent':100,'checks':{k:'ok' for k in CHECKS},'recorded_at':ended.isoformat()}
     if exception:log['end_exception']={'reason':'Test-only exception','recorded_at':ended.isoformat()}
     return c.execute('INSERT INTO shifts(id,kind,user_id,brand_id,branch_ids,opened_at,submitted_at,closed_at,status,vehicle_log,delivery_operational_date) VALUES(%s,\'driver\',%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
-                     (sid,driver,brand,db.json(bids or ['ops-branch']),opened,ended if state=='closed' else None,ended if state=='closed' else None,state,db.json(log),opened.date())).fetchone()
+                     (sid,driver,brand,db.json(bids or ['ops-branch']),opened,ended if state in ('submitted','closed') else None,ended if state=='closed' else None,state,db.json(log),opened.date())).fetchone()
 
 
 def delegate(actor):
@@ -249,8 +249,7 @@ def test_vehicle_review_of_submitted_shift_keeps_financial_close_independent(ops
     delegate(actor)
     sid='submitted-vehicle-review'
     with db.tx() as c:
-        seed(c,sid,'TEST SUBMITTED',12)
-        c.execute("UPDATE shifts SET status='submitted',closed_at=NULL WHERE id=%s",(sid,))
+        seed(c,sid,'TEST SUBMITTED',12,state='submitted')
         c.execute("INSERT INTO delivery_vehicle_reviewers VALUES('ops-brand','ops-fawzi')")
         before=c.execute("SELECT status,submission,closed_at,vehicle_log FROM shifts WHERE id=%s",(sid,)).fetchone()
     base='/api/driver-checks/review'
