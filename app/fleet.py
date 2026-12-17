@@ -284,22 +284,10 @@ def correct(vid:str,sid:str,body:Correction,request:Request,user=Depends(access)
     with db.tx() as c:
         row=log_access(c,user,vid,sid,True)
         def perform():
-            if row['shift_status']!='closed':raise db.error(409,'VEHICLE_LOG_OPEN','السجل مفتوح؛ أكمل بياناته من الشفت.')
-            if row['revision']!=body.revision:raise db.error(409,'VEHICLE_LOG_CHANGED','حدّث السجل قبل التصحيح.')
-            if body.end_odometer<body.start_odometer:raise db.error(422,'ODOMETER_DECREASE','قراءة النهاية أقل من البداية.')
-            before=row['effective_metrics'];after=dict(before)
-            after.update(body.model_dump(mode='json',exclude={'reason','revision'}));after['liters']=float(body.liters)
-            after['actual_distance']=body.end_odometer-body.start_odometer
-            efficiency=after['actual_distance']/float(body.liters) if body.full_start and body.full_end and body.liters>0 and after['actual_distance']>0 else None
-            after['efficiency']=round(efficiency,3) if efficiency is not None else None
-            after['fuel_status']=vehicle_profile.fuel_status(efficiency,before.get('baseline_kml',10))
-            after['distance_variance']=after['actual_distance']-after['expected_distance'] if after.get('expected_distance') is not None else None
-            after['exception']=True;after['record_status']='exception'
-            revision=row['revision']+1
-            c.execute('INSERT INTO vehicle_log_corrections(id,shift_id,revision,actor_id,reason,before_metrics,after_metrics) VALUES(%s,%s,%s,%s,%s,%s,%s)',(db.new_id('vlc_'),sid,revision,user['id'],body.reason,db.json(before),db.json(after)))
-            c.execute('UPDATE vehicle_operating_logs SET revision=%s WHERE shift_id=%s',(revision,sid))
-            db.audit(c,user['id'],'vehicle_log.correct','vehicle_log',sid,{'vehicle_id':vid,'revision':revision,'reason':body.reason,'before':before,'after':after})
-            return {'shift_id':sid,'revision':revision,'metrics':after}
+            from .delivery_review import require_reviewer
+            if c.execute("SELECT 1 FROM delivery_vehicle_reviewers WHERE brand_id=%s",(user['brand_id'],)).fetchone():
+                require_reviewer(c,user)
+            return correct_locked(c,user,vid,sid,row,body)
         return db.idempotent(c,user['id'],request.headers.get('Idempotency-Key'),'vehicle_log.correct:'+sid,body.model_dump(mode='json'),perform)
 
 
@@ -415,3 +403,35 @@ def create_vehicle(body:CreateVehicle,request:Request,user=Depends(access)):
             db.audit(c,user['id'],'fleet.create','vehicle',vid,details)
             return {'vehicle_id':vid}
         return db.idempotent(c,user['id'],request.headers.get('Idempotency-Key'),'fleet.create',body.model_dump(),perform)
+
+
+def correct_locked(c,user,vid,sid,row,body):
+    if row['shift_status']!='closed':raise db.error(409,'VEHICLE_LOG_OPEN','السجل مفتوح؛ أكمل بياناته من الشفت.')
+    if row['revision']!=body.revision:raise db.error(409,'VEHICLE_LOG_CHANGED','حدّث السجل قبل التصحيح.')
+    if body.end_odometer<body.start_odometer:raise db.error(422,'ODOMETER_DECREASE','قراءة النهاية أقل من البداية.')
+    from . import delivery_meter
+    if not body.reason.strip():raise db.error(422,'REASON_REQUIRED','أدخل سبب التصحيح.')
+    delivery_meter.jump(body.start_odometer,body.end_odometer)
+    if body.start_odometer==body.end_odometer:
+        delivery_meter.movement(c,sid,{'start':{'odometer_km':body.start_odometer}},body.end_odometer)
+    before=row['effective_metrics'];after=dict(before)
+    if body.liters!=Decimal(str(before.get('liters') or 0)):
+        records=c.execute("SELECT vehicle_log FROM shifts WHERE id=%s",(sid,)).fetchone()['vehicle_log'].get('refuels') or []
+        amounts=[r.get('amount_halalas') for r in records]
+        if amounts and all(x is not None for x in amounts):
+            delivery_meter.fuel(body.liters,sum(amounts),100*len(amounts))
+        else:delivery_meter.fuel(body.liters,None,100*max(1,len(amounts)))
+    for key in ('distance_eligible','distance_review','distance_review_status'):
+        after.pop(key,None)
+    after.update(body.model_dump(mode='json',exclude={'reason','revision'}));after['liters']=float(body.liters)
+    after['actual_distance']=body.end_odometer-body.start_odometer
+    efficiency=after['actual_distance']/float(body.liters) if body.full_start and body.full_end and body.liters>0 and after['actual_distance']>0 else None
+    after['efficiency']=round(efficiency,3) if efficiency is not None else None
+    after['fuel_status']=vehicle_profile.fuel_status(efficiency,before.get('baseline_kml',10))
+    after['distance_variance']=after['actual_distance']-after['expected_distance'] if after.get('expected_distance') is not None else None
+    after['exception']=True;after['record_status']='exception'
+    revision=row['revision']+1
+    c.execute('INSERT INTO vehicle_log_corrections(id,shift_id,revision,actor_id,reason,before_metrics,after_metrics) VALUES(%s,%s,%s,%s,%s,%s,%s)',(db.new_id('vlc_'),sid,revision,user['id'],body.reason,db.json(before),db.json(after)))
+    c.execute('UPDATE vehicle_operating_logs SET revision=%s WHERE shift_id=%s',(revision,sid))
+    db.audit(c,user['id'],'vehicle_log.correct','vehicle_log',sid,{'vehicle_id':vid,'revision':revision,'reason':body.reason,'before':before,'after':after})
+    return {'shift_id':sid,'revision':revision,'metrics':after}

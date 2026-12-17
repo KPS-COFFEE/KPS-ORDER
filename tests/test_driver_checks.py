@@ -120,3 +120,37 @@ def test_request_readings_survive_isolated_backup_restore(ops):
     finally:
         with psycopg.connect(url,autocommit=True) as c:
             c.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(sql.Identifier(target_schema)))
+
+
+def test_assigned_vehicle_reviewer_case_scope_and_owner_history(ops):
+    actor,post,sid=setup(ops)
+    base='/api/driver-checks/review'
+    assert actor('fawzi').get(base+'/inbox').status_code==403
+    with db.tx() as c:
+        c.execute("INSERT INTO delivery_vehicle_reviewers(brand_id,actor_id) VALUES('ops-brand','ops-fawzi')")
+    data=actor('driver').get(base+'/inbox')
+    assert data.status_code==200,data.text
+    row=next(r for r in data.json()['rows'] if r['shift_id']==sid)
+    payload=dict(shift_id=sid,vehicle_id=row['vehicle_id'],category='meter',message='test: incorrect reading')
+    post('driver2',base+'/issues',payload,status=409)
+    issue=post('driver',base+'/issues',payload,key='delivery-case-once')
+    assert post('driver',base+'/issues',payload,key='delivery-case-once')==issue
+    post('driver',base+'/issues',payload,status=409)
+    assert not actor('other').get(base+'/inbox').json()['cases']
+    assert actor('fawzi').get(base+'/pending').json()['pending']==1
+    decision=dict(shift_id=sid,driver_id='ops-driver',vehicle_id=row['vehicle_id'],
+                  case_id=issue['id'],version=row['version'],action='meter',meter=970,reason='TEST confirmed photo')
+    post('driver',base+'/decisions',decision,status=403)
+    post('fawzi',base+'/decisions',{**decision,'version':'old'},status=409)
+    result=post('fawzi',base+'/decisions',decision,key='delivery-approval-once')
+    assert post('fawzi',base+'/decisions',decision,key='delivery-approval-once')==result
+    post('fawzi',base+'/decisions',decision,status=409)
+    assert actor('fawzi').get(base+'/pending').json()['pending']==0
+    driver=actor('driver').get(base+'/inbox').json()
+    assert not driver['history'] and driver['cases'][0]['decision_id']==result['id']
+    events=actor('owner').get(base+'/inbox').json()['history']
+    assert len(events)==1 and events[0]['approved']['odometer_km']==970
+    assert events[0]['actor_id']=='ops-fawzi'
+    with db.tx() as c:
+        original=c.execute('SELECT vehicle_log FROM shifts WHERE id=%s',(sid,)).fetchone()['vehicle_log']
+        assert original['start']['odometer_km']==1000 and original['odometer_adjusted']

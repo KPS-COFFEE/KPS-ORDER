@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = json.loads((Path(__file__).with_name('fixtures') / 'startup-baseline-4e4d781.json').read_text())
 IDENTITY = 'baseline-source-identity.json'
 PENDING = frozenset({
+    '20261217_delivery_vehicle_review.sql',
     '141_interview_panel.sql',
     '142_interview_exam.sql',
     '143_interview_batch.sql',

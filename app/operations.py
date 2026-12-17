@@ -847,11 +847,23 @@ def refuel_shift(sid:str,body:shift_vehicle.Refuel,request:Request,user=Depends(
             if association(c,sid):authorized(c,user,sid)
             floor=shift_vehicle.odometer_floor(log)
             if body.odometer_km<floor:fail(422,'قراءة العداد أقل من آخر قراءة مسجلة')
+            from . import delivery_meter
+            delivery_meter.jump(floor, body.odometer_km)
+            from .fleet_management import plate
+            cap=c.execute("SELECT details->>'tank_liters' AS liters FROM fleet_vehicles WHERE brand_id=%s AND plate_key=%s FOR SHARE",
+                          (s['brand_id'],plate(log.get('vehicle')))).fetchone()
+            delivery_meter.fuel(body.liters, body.amount_halalas, (cap or {}).get('liters'))
+            if body.receipt_id and any(r.get('receipt_id')==body.receipt_id for r in log.get('refuels',[])):
+                fail(409,'تم تسجيل هذه الفاتورة بالفعل.')
             if body.receipt_id:
                 from .driver_evidence import validate
                 validate(c,body.receipt_id,user,sid)
             entry={**shift_vehicle.stamp(c,user,body),'id':uid()}
             log['refuels']=[*log.get('refuels',[]),entry]
+            # Legacy clients may omit cost. Preserve the evidence, never invent a price.
+            if body.amount_halalas is None or not body.receipt_id:
+                from .delivery_review import flag_missing_receipt
+                flag_missing_receipt(c,s,log)
             if body.confirm_full and log.get('awaiting_refuel'):
                 if s['status']!='open':raise db.error(409,'SHIFT_NOT_OPEN','الشفت ليس مفتوحًا.')
                 if not body.receipt_id:raise db.error(422,'REFUEL_RECEIPT_REQUIRED','أرفق فاتورة التعبئة لتأكيد امتلاء الخزان.')

@@ -409,6 +409,8 @@ PRESERVED_TABLES += ('staff_brand_memberships','driver_brand_dedications')
 PRESERVED_TABLES += ('fleet_mission_staff','fleet_mission_cars','fleet_supply_routes','fleet_missions','fleet_morning_reports')
 PRESERVED_TABLES += ('interview_panels', 'interview_rooms', 'interview_responses', 'interview_exams')
 
+PRESERVED_TABLES += ('delivery_vehicle_cases','delivery_vehicle_decisions','delivery_vehicle_reviewers')
+
 def preservation_snapshot(conn, baseline=None, *, lock_tables=True):
     """Compare existing columns/bytes in the same bounded migration transaction.
 
