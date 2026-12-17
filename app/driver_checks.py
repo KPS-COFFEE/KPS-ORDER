@@ -153,6 +153,8 @@ def reply(rid:str,body:Reply,request:Request,user=Depends(auth.current_user)):
         return mutate(c,user,request,'driver_check.reply:'+rid,body.model_dump(),perform)
 
 def save_odometer(c,user,d,s,v,value,reason,source,observed_at):
+    from .delivery_review import require_reviewer
+    require_reviewer(c,user)
     log=dict(s['vehicle_log']);details=v['details'];old=details.get('odometer_km')
     last=details.get('odometer_checkpoint',{})
     readings=[log.get('start') or {},log.get('fuel_readiness') or {},*log.get('refuels',[])]
@@ -161,7 +163,7 @@ def save_odometer(c,user,d,s,v,value,reason,source,observed_at):
     # A lower corrected reading establishes a new reference; original readings
     # remain intact and this interval is excluded from distance/efficiency totals.
     checkpoint={'odometer_km':value,'recorded_by':user['id'],'recorded_at':c.execute('SELECT now() n').fetchone()['n'].isoformat(),
-                'observed_at':observed_at,'reason':reason,'source':source,'previous_odometer_km':old}
+                'observed_at':observed_at,'reason':reason,'source':source,'previous_odometer_km':old,'driver_id':d['id'],'shift_id':s['id']}
     if value<floor and not reason:raise db.error(422,'CHECK_REASON','اكتب سبب تصحيح القراءة الأقل / Explain the lower corrected reading')
     if value<floor:log['odometer_adjusted']=True
     log['odometer_checkpoint']=checkpoint

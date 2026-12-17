@@ -1,5 +1,6 @@
 'use strict';
 window.KPSDriverChecks={init(ctx){
+ const vehicleReview=window.KPSDeliveryReview?.(ctx);
  const {api,mutation,tr,esc,modal,closeModal}=ctx;
  const host=document.querySelector('#driver-checks');let busy=false,identity='',offset=0;
  const title=k=>k==='fuel'?tr('تحديث البنزين','Fuel update'):tr('قراءة العداد','Odometer reading');
@@ -16,6 +17,7 @@ window.KPSDriverChecks={init(ctx){
   });
  }
  async function refresh(){
+  vehicleReview?.();
   const user=ctx.getUser(),key=(user?.id||'')+':'+ctx.getLang();
   if(identity!==key){host.replaceChildren();identity=key;}
   if(!user){host.replaceChildren();return;}

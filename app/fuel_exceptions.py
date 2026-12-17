@@ -155,6 +155,7 @@ def confirm_ready(sid:str,body:ReadyFuel,request:Request,user=Depends(auth.curre
             guard(c,sid)
             floor=shift_vehicle.odometer_floor(log)
             if body.odometer_km<floor:raise db.error(422,'ODOMETER_DECREASE','قراءة العداد أقل من آخر قراءة / Odometer decreased')
+            shift_vehicle.delivery_meter.jump(floor,body.odometer_km)
             if body.fuel_percent==100 and not log.get('refuels'):raise db.error(409,'REFUEL_RECORD_REQUIRED','سجل تعبئة البنزين أولاً / Record refuelling first')
             consume(c,user,s,body,'activation',log.get('vehicle') or {})
             from .shift_vehicle import stamp

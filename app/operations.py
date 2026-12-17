@@ -847,6 +847,13 @@ def refuel_shift(sid:str,body:shift_vehicle.Refuel,request:Request,user=Depends(
             if association(c,sid):authorized(c,user,sid)
             floor=shift_vehicle.odometer_floor(log)
             if body.odometer_km<floor:fail(422,'قراءة العداد أقل من آخر قراءة مسجلة')
+            from . import delivery_meter
+            delivery_meter.jump(floor, body.odometer_km)
+            if body.amount_halalas is None:
+                fail(422,'أدخل مبلغ الفاتورة لمطابقة اللترات. / Enter receipt total.')
+            delivery_meter.fuel(body.liters, body.amount_halalas, (log.get('vehicle') or {}).get('tank_liters'))
+            if body.receipt_id and any(r.get('receipt_id')==body.receipt_id for r in log.get('refuels',[])):
+                fail(409,'تم تسجيل هذه الفاتورة بالفعل.')
             if body.receipt_id:
                 from .driver_evidence import validate
                 validate(c,body.receipt_id,user,sid)

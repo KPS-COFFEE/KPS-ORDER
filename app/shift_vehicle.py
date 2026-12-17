@@ -4,7 +4,7 @@ from typing import Literal
 import re
 import hashlib
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
-from . import db
+from . import db, delivery_meter
 
 CHECKS = {'tyres':'الإطارات','brakes':'الفرامل','lights':'الإنارة','oil':'الزيت والسوائل','damage':'هيكل المركبة','cleanliness':'النظافة'}
 class Inspection(BaseModel):
@@ -95,6 +95,8 @@ def start(c,user,target,inspection):
     if previous and previous['vehicle_log'].get('vehicle',{}).get('plate')==vehicle.get('plate') and (not plate or not v['details'].get('odometer_checkpoint') or previous['vehicle_log']['end'].get('recorded_at','')>v['details']['odometer_checkpoint']['recorded_at']):
         floor=max(floor,previous['vehicle_log']['end']['odometer_km'])
     if inspection.odometer_km<floor:raise db.error(422,'ODOMETER_DECREASE','قراءة العداد أقل من آخر قراءة مسجلة للمركبة.')
+    reference=max(floor,int(last['km'] or 0) if plate else 0)
+    if reference:delivery_meter.jump(reference, inspection.odometer_km)
     return {'version':1,'vehicle':vehicle,'start':stamp(c,user,inspection),'refuels':[]}
 
 def finish(c,user,shift,inspection):
@@ -115,6 +117,7 @@ def finish(c,user,shift,inspection):
     log=dict(shift.get('vehicle_log') or {})
     floor=odometer_floor(log)
     if inspection.odometer_km<floor:raise db.error(422,'ODOMETER_DECREASE','قراءة النهاية لا تقل عن البداية أو آخر تعبئة.')
+    delivery_meter.movement(c,shift['id'],log,inspection.odometer_km)
     # Returned closures retain every earlier ending inspection in the audit trail.
     log['end']=stamp(c,user,inspection)
     c.execute('UPDATE shifts SET vehicle_log=%s WHERE id=%s',(db.json(log),shift['id']))

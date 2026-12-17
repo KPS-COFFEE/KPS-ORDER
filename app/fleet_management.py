@@ -91,6 +91,7 @@ def active_swap(c,user,car,other,first,second,body):
             raise db.error(409,'VEHICLE_CHANGED','السيارة المستلمة تغيرت؛ حدّث القراءات.')
         if reading.odometer_km<shift_vehicle.odometer_floor(log):
             raise db.error(422,'ODOMETER_DECREASE','عداد تسليم السيارة أقل من آخر قراءة لها.')
+        shift_vehicle.delivery_meter.jump(shift_vehicle.odometer_floor(log),reading.odometer_km)
         log['end']=shift_vehicle.stamp(c,user,reading)
         log['handover']={'reason':body.reason,'actor_id':user['id'],'approved_by':user['id'],
                          'action':'active_swap','next_vehicle_id':new['id']}
@@ -212,6 +213,7 @@ def handover(c,user,car,old,target,body):
     profile['plate']=car['plate']
     newlog=shift_vehicle.start(c,user,{**target,'vehicle':profile},body.incoming)
     past=log.pop('previous_segments',[])
+    shift_vehicle.delivery_meter.jump(floor,body.outgoing.odometer_km)
     log['end']=shift_vehicle.stamp(c,user,body.outgoing)
     log['handover']={'reason':body.reason,'actor_id':user['id'],'next_vehicle_id':car['id']}
     newlog['previous_segments']=[*past,log]

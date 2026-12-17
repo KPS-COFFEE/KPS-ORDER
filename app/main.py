@@ -367,3 +367,6 @@ app.include_router(owner_driver_intervention.router)
 
 from . import staff_transfers
 app.include_router(staff_transfers.router)
+
+from . import delivery_review
+app.include_router(delivery_review.router)
