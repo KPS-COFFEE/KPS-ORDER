@@ -405,8 +405,8 @@ def create_vehicle(body:CreateVehicle,request:Request,user=Depends(access)):
         return db.idempotent(c,user['id'],request.headers.get('Idempotency-Key'),'fleet.create',body.model_dump(),perform)
 
 
-def correct_locked(c,user,vid,sid,row,body):
-    if row['shift_status']!='closed':raise db.error(409,'VEHICLE_LOG_OPEN','السجل مفتوح؛ أكمل بياناته من الشفت.')
+def correct_locked(c,user,vid,sid,row,body,*,vehicle_review=False):
+    if row['shift_status']!='closed' and not (vehicle_review and row['shift_status']=='submitted'):raise db.error(409,'VEHICLE_LOG_OPEN','السجل مفتوح؛ أكمل بياناته من الشفت.')
     if row['revision']!=body.revision:raise db.error(409,'VEHICLE_LOG_CHANGED','حدّث السجل قبل التصحيح.')
     if body.end_odometer<body.start_odometer:raise db.error(422,'ODOMETER_DECREASE','قراءة النهاية أقل من البداية.')
     from . import delivery_meter

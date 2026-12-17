@@ -390,7 +390,7 @@ def apply(c, user, b):
             )
         ):
             stale()
-        result = fleet.correct_locked(c, user, vid, sid, row, b.correction)
+        result = fleet.correct_locked(c, user, vid, sid, row, b.correction, vehicle_review=True)
         after = summary(result["metrics"])
     elif b.action == "meter":
         if b.meter is None or not b.case_id or q["category"] != "meter":
@@ -419,7 +419,7 @@ def apply(c, user, b):
             before = reset_card(c, user, b)
         after = {"odometer_km": b.meter}
     elif b.action == "review" and (
-        not sid or r["status"] != "closed" or (r["last_review"] and not b.case_id)
+        not sid or r["status"] not in ("submitted", "closed") or (r["last_review"] and not b.case_id)
     ):
         stale()
     rid = db.new_id("dvr_")

@@ -17,10 +17,10 @@ def seed(c,sid,plate,day,driver='ops-driver',km=210,liters=21,full=True,state='c
          'refuels':[{'liters':str(liters),'odometer_km':1000+km,'recorded_at':ended.isoformat()}]}
     if inspection_issue:
         log['start']['checks']['brakes']='issue';log['start']['notes']='TEST ONLY inspection fault'
-    if state=='closed':log['end']={'odometer_km':1000+km,'fuel_percent':100,'checks':{k:'ok' for k in CHECKS},'recorded_at':ended.isoformat()}
+    if state in ('submitted','closed'):log['end']={'odometer_km':1000+km,'fuel_percent':100,'checks':{k:'ok' for k in CHECKS},'recorded_at':ended.isoformat()}
     if exception:log['end_exception']={'reason':'Test-only exception','recorded_at':ended.isoformat()}
     return c.execute('INSERT INTO shifts(id,kind,user_id,brand_id,branch_ids,opened_at,submitted_at,closed_at,status,vehicle_log,delivery_operational_date) VALUES(%s,\'driver\',%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
-                     (sid,driver,brand,db.json(bids or ['ops-branch']),opened,ended if state=='closed' else None,ended if state=='closed' else None,state,db.json(log),opened.date())).fetchone()
+                     (sid,driver,brand,db.json(bids or ['ops-branch']),opened,ended if state in ('submitted','closed') else None,ended if state=='closed' else None,state,db.json(log),opened.date())).fetchone()
 
 
 def delegate(actor):
@@ -242,3 +242,30 @@ def test_vehicle_management_atomic_swap_pause_replace_history_and_scope(ops):
         c.execute("UPDATE users SET branch_ids='[]' WHERE id='ops-fawzi'")
     actor('fawzi');assert client.get(url).status_code==404
     assert client.post(url,json={'action':'pause','revision':5,'reason':'TEST ONLY blocked'},headers={'Idempotency-Key':'scope-block'}).status_code==404
+
+
+def test_vehicle_review_of_submitted_shift_keeps_financial_close_independent(ops):
+    actor,post,*_=ops
+    delegate(actor)
+    sid='submitted-vehicle-review'
+    with db.tx() as c:
+        seed(c,sid,'TEST SUBMITTED',12,state='submitted')
+        c.execute("INSERT INTO delivery_vehicle_reviewers VALUES('ops-brand','ops-fawzi')")
+        before=c.execute("SELECT status,submission,closed_at,vehicle_log FROM shifts WHERE id=%s",(sid,)).fetchone()
+    base='/api/driver-checks/review'
+    def current():
+        rows=actor('fawzi').get(base+'/inbox?start=2026-10-01&end=2026-10-31').json()['rows']
+        return next(r for r in rows if r['shift_id']==sid)
+    r=current()
+    body=dict(shift_id=sid,driver_id=r['driver_id'],vehicle_id=r['vehicle_id'],
+              version=r['version'],action='review',reason='Verified receipt')
+    post('fawzi',base+'/decisions',body)
+    post('fawzi',base+'/decisions',body,status=409)
+    r=current()
+    assert r['last_review']
+    body.update(action='correct',version=r['version'],correction=dict(revision=r['revision'],
+                reason=body['reason'],start_odometer=1000,end_odometer=1220,liters='21',full_start=True,full_end=True))
+    post('fawzi',base+'/decisions',body)
+    assert current()['metrics']['actual_distance']==220
+    with db.tx() as c:
+        assert before==c.execute("SELECT status,submission,closed_at,vehicle_log FROM shifts WHERE id=%s",(sid,)).fetchone()
