@@ -105,7 +105,7 @@ def decide(eid:str,body:Decision,request:Request,user=Depends(auth.current_user)
                 if s['status']!='open' or not log.get('awaiting_refuel'):
                     raise db.error(409,'FUEL_STALE','تغيرت جاهزية الشفت؛ حدّث الصفحة.')
                 floor=shift_vehicle.odometer_floor(log)
-                if r['odometer_km']<floor:raise db.error(409,'FUEL_STALE','تغيرت قراءة العداد؛ اطلب استثناء جديدًا.')
+                if r['odometer_km']<floor and not shift_vehicle.delivery_meter.route(c,user,s,log,'جاهزية',floor,r['odometer_km']):raise db.error(409,'FUEL_STALE','تغيرت قراءة العداد؛ اطلب استثناء جديدًا.')
                 log['fuel_readiness']={'odometer_km':r['odometer_km'],'fuel_percent':r['fuel_percent'],'fuel_exception_id':eid,'recorded_by':user['id'],'recorded_at':c.execute('SELECT now() n').fetchone()['n'].isoformat()}
                 log['awaiting_refuel']=False
                 c.execute('UPDATE shifts SET vehicle_log=%s WHERE id=%s',(db.json(log),s['id']))
@@ -154,8 +154,9 @@ def confirm_ready(sid:str,body:ReadyFuel,request:Request,user=Depends(auth.curre
             from .driver_breaks import guard
             guard(c,sid)
             floor=shift_vehicle.odometer_floor(log)
-            if body.odometer_km<floor:raise db.error(422,'ODOMETER_DECREASE','قراءة العداد أقل من آخر قراءة / Odometer decreased')
-            shift_vehicle.delivery_meter.jump(floor,body.odometer_km)
+            if not shift_vehicle.delivery_meter.route(c,user,s,log,'جاهزية',floor,body.odometer_km):
+                if body.odometer_km<floor:raise db.error(422,'ODOMETER_DECREASE','قراءة العداد أقل من آخر قراءة / Odometer decreased')
+                shift_vehicle.delivery_meter.jump(floor,body.odometer_km)
             if body.fuel_percent==100 and not log.get('refuels'):raise db.error(409,'REFUEL_RECORD_REQUIRED','سجل تعبئة البنزين أولاً / Record refuelling first')
             consume(c,user,s,body,'activation',log.get('vehicle') or {})
             from .shift_vehicle import stamp

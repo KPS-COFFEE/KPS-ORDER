@@ -546,7 +546,7 @@ def open_shift_in_tx(c, user, body, *, vehicle_anchor=None, adoption_anchor=None
                 from . import driver_receipt_trial
                 vehicle_log=driver_receipt_trial.opening_log(c,user,body.reason)
             else:
-                vehicle_log=shift_vehicle.start(c,user,target,body.vehicle_inspection)
+                vehicle_log=shift_vehicle.start(c,user,target,body.vehicle_inspection,opening={'id':sid,'user_id':target['id'],'brand_id':brand})
                 vehicle_log['awaiting_refuel']=body.vehicle_inspection.fuel_percent<100 and not body.vehicle_inspection.fuel_exception_id
         c.execute('UPDATE shifts SET vehicle_log=%s WHERE id=%s',(db.json(vehicle_log),sid))
     for carry in carryovers:c.execute('UPDATE retained_carryovers SET to_shift_id=%s,carried_at=now() WHERE id=%s',(sid,carry['id']))
@@ -846,9 +846,10 @@ def refuel_shift(sid:str,body:shift_vehicle.Refuel,request:Request,user=Depends(
             from .central_workdays import association, authorized
             if association(c,sid):authorized(c,user,sid)
             floor=shift_vehicle.odometer_floor(log)
-            if body.odometer_km<floor:fail(422,'قراءة العداد أقل من آخر قراءة مسجلة')
             from . import delivery_meter
-            delivery_meter.jump(floor, body.odometer_km)
+            if not delivery_meter.route(c,user,s,log,'تعبئة',floor,body.odometer_km):
+                if body.odometer_km<floor:fail(422,'قراءة العداد أقل من آخر قراءة مسجلة')
+                delivery_meter.jump(floor, body.odometer_km)
             from .fleet_management import plate
             cap=c.execute("SELECT details->>'tank_liters' AS liters FROM fleet_vehicles WHERE brand_id=%s AND plate_key=%s FOR SHARE",
                           (s['brand_id'],plate(log.get('vehicle')))).fetchone()

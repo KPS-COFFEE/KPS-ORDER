@@ -59,6 +59,7 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
           options.unshift(
             `<option selected value="${items.push(d.assigned) - 1}">${tr("قبل فتح الشفت", "Before starting")} · ${safe(d.assigned.plate)}</option>`,
           );
+        const notices = d.unassigned || [];
         const pending = d.cases.filter((q) => !q.decision_id);
         host.querySelector("[data-count]").textContent = pending.length
           ? "(" + pending.length + ")"
@@ -144,7 +145,8 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
           filters +
           form +
           report +
-          `<h3>${tr("البلاغات", "Issues")} · ${pending.length} ${tr("معلّقة", "pending")}</h3>` +
+          `<h3>${tr("البلاغات", "Issues")} · ${pending.length + notices.length} ${tr("معلّقة", "pending")}</h3>` +
+          notices.map(n => `<article class="panel"><strong>${safe(n.driver_name)} · ${safe(n.day)} · ${tr("دون إسناد سيارة","No assigned car")}</strong><p>${safe(n.message)} · ${safe(when(n.created_at))}</p><form class="stack" data-notice="${safe(n.id)}"><label>${tr("نتيجة مراجعة العداد","Meter review result")}<textarea name="reason" required minlength="3" maxlength="500"></textarea></label><button type="submit">${tr("توثيق المراجعة دون تعديل","Record review without editing")}</button></form></article>`).join("") +
           cards.join("") +
           (driver
             ? ""
@@ -190,7 +192,9 @@ window.KPSDeliveryReview = ({ api, mutation, tr, esc, getUser, getLang }) => {
         return load("?" + new URLSearchParams(fd));
       b.disabled = true;
       try {
-        if (f.hasAttribute("data-tank")) {
+        if (f.hasAttribute("data-notice")) {
+          await mutation(base + "/notice-check", {notice_id:f.dataset.notice,reason:v.reason.trim()});
+        } else if (f.hasAttribute("data-tank")) {
           const car = items[v.car];
           await mutation(base + "/tank", {
             vehicle_id: car.vehicle_id,
