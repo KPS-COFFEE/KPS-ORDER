@@ -156,12 +156,24 @@ window.KPSAccounting={async open(ctx){
     host.querySelectorAll('[data-driver-balance],[data-driver-receipt]').forEach(b=>b.onclick=()=>{
       const receipt=!!b.dataset.driverReceipt;
       const r=rows.find(x=>x.id===(b.dataset.driverReceipt||b.dataset.driverBalance));
-      const title=receipt?tr('تسجيل استلام الكاش الفعلي','Record actual cash receipt'):tr('اعتماد موازنة السائق','Approve driver balance');
       const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-      modal(title,`<form class="ac-case-form"><p>${esc(r.driver_name)} · ${esc(r.day)}</p>${receipt?`<p class="notice">${text('وثّق النقد الذي تم استلامه فعليًا، سواء استلمته أنت أو المستلم المخوّل. أدخل مبلغ الكاش فقط مع مرجع الاستلام.','Document cash physically received by you or the authorized recipient. Enter only cash, with the receipt reference.')}</p><p>${text('الكاش المطلوب','Cash due')}: ${esc(money(r.cash_due_halalas))}</p>${field('cash_received',tr('الكاش المستلم فعليًا (ريال)','Cash actually received (SAR)'),'number','','min="0" max="1000000000" step="0.01" required')}${field('received_on',tr('تاريخ الاستلام الفعلي','Actual receipt date'),'date',today,`max="${today}" required`)}${field('receipt_reference',tr('مرجع الاستلام','Receipt reference'),'text','','required maxlength="200"')}`:`${field('bank',tr('موازنة الشبكة المعتمدة (ريال)','Approved card balance (SAR)'),'number',(r.bank_halalas/100).toFixed(2),'min="0" max="1000000000" step="0.01" required')}${field('cash_due',tr('الكاش المطلوب استلامه (ريال)','Cash due for receipt (SAR)'),'number',(r.cash_due_halalas/100).toFixed(2),'min="0" max="1000000000" step="0.01" required')}<p>${text('اعتماد هذه الخطوة لا يؤكد وصول الكاش.','This approval does not confirm receipt of cash.')}</p>`}<section class="notice"><p>${text('المتوقع حسب النظام: الشبكة','System expected: card')}: ${esc(money(r.system_bank_halalas))} · ${text('الكاش','cash')}: ${esc(money(r.system_cash_halalas))}</p><p>${text('اختيار العميل لا يثبت وسيلة التحصيل. راجع الفعلي بالكاش والشبكة معًا؛ يُحسب العجز النهائي بعد استلام الكاش واعتماد الموازنة.','The customer selection does not establish actual payment. Reconcile actual cash and card together; final shortage is calculated after cash receipt and balance approval.')}</p></section><p id="settlement-change-preview" aria-live="polite"></p><label><span id="settlement-note-label">${text('ملاحظة الاعتماد','Approval note')}</span><textarea name="note" required minlength="3" maxlength="2000"></textarea></label><p class="form-error" role="alert"></p><button type="submit">${esc(title)}</button></form>`,async (fd,form)=>{
+      const bag=r.countedBag;
+      const countedDay=bag?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(bag.counted_at)):today;
+      const title=receipt?tr('تسجيل استلام الكاش الفعلي','Record actual cash receipt'):tr('اعتماد موازنة السائق','Approve driver balance');
+      modal(title,`<form class="ac-case-form"><p>${esc(r.driver_name)} · ${esc(r.day)}</p>${receipt?`<p class="notice">${text('وثّق النقد الذي تم استلامه فعليًا، سواء استلمته أنت أو المستلم المخوّل. أدخل مبلغ الكاش فقط مع مرجع الاستلام.','Document cash physically received by you or the authorized recipient. Enter only cash, with the receipt reference.')}</p><p>${text('الكاش المطلوب','Cash due')}: ${esc(money(r.cash_due_halalas))}</p>${field('cash_received',tr('الكاش المستلم فعليًا (ريال)','Cash actually received (SAR)'),'number',bag?(bag.received_cash_halalas/100).toFixed(2):'','min="0" max="1000000000" step="0.01" required')}${field('received_on',tr('تاريخ الاستلام الفعلي','Actual receipt date'),'date',countedDay,`max="${today}" required`)}${field('receipt_reference',tr('مرجع الاستلام','Receipt reference'),'text',bag?String(bag.count_id):'','required maxlength="200"')}`:`${field('bank',tr('موازنة الشبكة المعتمدة (ريال)','Approved card balance (SAR)'),'number',(r.bank_halalas/100).toFixed(2),'min="0" max="1000000000" step="0.01" required')}${field('cash_due',tr('الكاش المطلوب استلامه (ريال)','Cash due for receipt (SAR)'),'number',(r.cash_due_halalas/100).toFixed(2),'min="0" max="1000000000" step="0.01" required')}<p>${text('اعتماد هذه الخطوة لا يؤكد وصول الكاش.','This approval does not confirm receipt of cash.')}</p>`}${receipt?(bag?'<p>'+text('من جرد الكيس. تحقق من الاستلام وتاريخه قبل التأكيد.','From the bag count. Verify receipt and date before confirming.')+'</p>':''):`<label>${text('صورة موازنة الجهاز','Terminal slip')}<input type="file" accept="image/jpeg,image/png,image/webp" name="terminal_slip"></label><small>${text('أرفق صورة أو اكتب مرجع الإثبات في ملاحظة الاعتماد. لا ترفق بيانات بطاقات العملاء.','Attach a slip or enter its reference in the approval note. Exclude customer card data.')}</small>`}<section class="notice"><p>${text('المتوقع حسب النظام: الشبكة','System expected: card')}: ${esc(money(r.system_bank_halalas))} · ${text('الكاش','cash')}: ${esc(money(r.system_cash_halalas))}</p><p>${text('اختيار العميل لا يثبت وسيلة التحصيل. راجع الفعلي بالكاش والشبكة معًا؛ يُحسب العجز النهائي بعد استلام الكاش واعتماد الموازنة.','The customer selection does not establish actual payment. Reconcile actual cash and card together; final shortage is calculated after cash receipt and balance approval.')}</p></section><p id="settlement-change-preview" aria-live="polite"></p><label><span id="settlement-note-label">${text('ملاحظة الاعتماد','Approval note')}</span><textarea name="note" required minlength="3" maxlength="2000"></textarea></label><p class="form-error" role="alert"></p><button type="submit">${esc(title)}</button></form>`,async (fd,form)=>{
         const body={expected_revision:r.revision,note:fd.get('note')};
         if(receipt)Object.assign(body,{cash_received_halalas:cents(fd.get('cash_received')),received_on:fd.get('received_on'),receipt_reference:fd.get('receipt_reference')});
         else Object.assign(body,{bank_halalas:cents(fd.get('bank')),cash_due_halalas:cents(fd.get('cash_due'))});
+        const slip=fd.get('terminal_slip');
+        if(!receipt&&slip?.size){
+          if(slip.size>1048576)throw new Error(tr('اختر صورة لا تتجاوز ١ ميجابايت.','Choose an image up to 1 MB.'));
+          body.terminal_image=await new Promise((resolve,reject)=>{
+            const reader=new FileReader();
+            reader.onload=()=>resolve(reader.result.split(',')[1]);
+            reader.onerror=()=>reject(new Error(tr('تعذرت قراءة الصورة','Cannot read image')));
+            reader.readAsDataURL(slip);
+          });
+        }
         await mutation('/api/accounting/driver-settlements/'+encodeURIComponent(r.id)+(receipt?'/receive-cash':'/approve-balance'),body);
         // Keep the save form pending until history/edit handlers use the
         // authoritative post-save revision instead of the previous card rows.
@@ -252,7 +264,7 @@ window.KPSAccounting={async open(ctx){
       <td><div class="ac-driver-heading"><strong>${esc(r.driver_name)} ${r.shift_no?'<bdi>D-'+esc(String(r.shift_no).padStart(6,'0'))+'</bdi>':''}<small>${driverTask(r)} · ${text('الطلبات المكتملة: ','Completed orders: ')}${r.completed_orders??'—'}</small></strong><div class="ac-driver-total"><span>${text(complete?'الإجمالي الفعلي':'إجمالي الموازنة',complete?'Actual total':'Balance total')}</span><strong>${esc(money(total))}</strong>${!complete?`<small>${text('بانتظار اكتمال المطابقة','Pending reconciliation')}</small>`:''}</div></div>
         <small class="ac-driver-deadline ${r.overdue?'ac-shortage':''}">${text('آخر موعد: ','Due: ')}${dateTime(r.due_at)} · ${r.overdue?text('متأخر','Overdue'):r.extension?text('ممدد 48 ساعة','Extended 48 hours'):text('ضمن المهلة','Within deadline')}</small>
         ${r.extension?`<small>${text('مدد بواسطة: ','Extended by: ')}${esc(r.extension.actor_name)} · ${esc(r.extension.details.reason)}</small>`:''}</td>
-      <td>${esc(money(r.bank_halalas))}<small>${r.balance_approved?text('معتمدة','Approved'):text('بانتظار اعتماد الموازنة','Awaiting balance approval')}</small></td>
+      <td>${esc(money(r.bank_halalas))}${editable?(r.terminal_proofs||[]).map(rev=>`<a target="_blank" rel="noopener" href="${esc(scopedUrl('/api/accounting/driver-settlements/'+encodeURIComponent(r.id)+'/terminal-slip/'+rev))}">${text('إثبات الموازنة','Terminal slip')} #${esc(rev)}</a>`).join(''):''}<small>${r.balance_approved?text('معتمدة','Approved'):text('بانتظار اعتماد الموازنة','Awaiting balance approval')}</small></td>
       <td>${esc(money(r.cash_due_halalas))}</td>
       <td>${r.cash_recorded?esc(money(r.cash_received_halalas)):'—'}</td>
       <td class="${complete&&r.shortage_halalas>0?'ac-shortage':''}">${complete?esc(money(r.channel_shortage_halalas??r.shortage_halalas)):'—'}</td>
@@ -277,7 +289,7 @@ window.KPSAccounting={async open(ctx){
     if(!r.cash_recorded)return text('المحاسبة • توثيق استلام النقد','Accounting • cash receipt');
     if(!r.period_approval_allowed)return text('المحاسبة • معالجة الموانع والفروق','Accounting • review exceptions');
     if(!r.financially_complete)return text('متابعة التسوية المستحقة','Follow up outstanding settlement');
-    if(!r.overall_financially_complete)return text('بانتظار إثبات المطابقة البنكية','Bank evidence pending');
+    if(!r.overall_financially_complete)return text('تمت التسوية اليومية • البنك معلّق','Daily settlement complete • bank pending');
     return text('اكتملت تسوية السائق','Driver settled');
   }
   function cashCorrectionTickets(r){
@@ -285,6 +297,9 @@ window.KPSAccounting={async open(ctx){
     return (r.cash_correction_requests||[]).map(t=>`<section class="ac-cash-ticket" data-cash-ticket="${esc(t.id)}"><header><strong><bdi>${esc(t.reference)}</bdi></strong><span>${esc(states[t.status]||t.status)}</span></header><small>${text('رفعها','Requested by')}: ${esc(t.requester_name)} · ${dateTime(t.created_at)}</small><p>${text('الكاش المسجل','Recorded cash')}: <bdi>${esc(money(t.previous_cash_received_halalas))}</bdi> · ${text('المطلوب','Requested')}: <bdi>${esc(money(t.cash_received_halalas))}</bdi></p><p>${text('السبب','Reason')}: ${esc(t.reason)}</p>${t.decision?`<small>${text('قرار المالك','Owner decision')}: ${esc(t.decision.actor_name)} · ${dateTime(t.decision.created_at)} · ${esc(t.decision.reason)}</small>`:''}${t.status==='pending'&&user.role==='owner'&&t.requested_by!==user.id?`<div class="ac-settlement-actions"><button type="button" data-cash-ticket-review="${esc(t.id)}" data-report-id="${esc(r.id)}" data-decision="approve">${text('اعتماد تعديل الكاش','Approve cash correction')}</button><button type="button" class="ac-secondary" data-cash-ticket-review="${esc(t.id)}" data-report-id="${esc(r.id)}" data-decision="reject">${text('رفض الطلب','Reject request')}</button></div>`:''}</section>`).join('');
   }
   function dateTime(value){return esc(new Date(value).toLocaleString(lang==='en'?'en-GB':'ar-SA',{timeZone:'Asia/Riyadh',calendar:'gregory',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}));}
+  const weekStart=options.today&&Number.isFinite(Date.parse(options.today))?new Date(Date.parse(options.today)-6*86400000).toISOString().slice(0,10):'';
+  if(view.dailyBrand!==ctx.brand){delete view.dailyRange;delete view.managerCardFocus;delete view.managerCardOffset;view.dailyBrand=ctx.brand;}
+  host.__dailyRange=view.dailyRange||(!view.managerCardFocus&&options.today?{start:weekStart,end:options.today}:null);
   let managerCardOffset=view.managerCardOffset||0,managerCardFocus=view.managerCardFocus||'';
   const managerCardOpenIds=new Set(view.managerCardOpenIds||[]);
   const saveManagerCardView=()=>{Object.assign(view,{managerCardOffset,managerCardFocus,managerCardOpenIds:[...managerCardOpenIds]});};
@@ -294,14 +309,69 @@ window.KPSAccounting={async open(ctx){
     const openCards=new Set(managerCardOpenIds);
     const position=window.scrollY;
     const tablePositions=new Map(previousCards.map(el=>[el.dataset.managerCard,el.querySelector('.ac-table')?.scrollLeft||0]));
-    if(openId)managerCardFocus=openId;
+    if(openId){
+      managerCardFocus=openId;
+      if(!host.querySelector('[data-manager-card]')||!previousCards.some(el=>el.dataset.managerCard===openId)){
+        host.__dailyRange=null;managerCardOffset=0;
+      }
+    }
     saveManagerCardView();
-    const result=await api('/api/accounting/manager-cards?'+new URLSearchParams({offset:managerCardOffset,page_size:20,focus_id:managerCardFocus}));
+    const range=host.__dailyRange;
+    const requestId=Symbol();
+    host.dailyRequest=requestId;
+    const current=()=>host.isConnected&&host.dailyRequest===requestId&&['settlements','matching'].includes(tab);
+    const query=offset=>api('/api/accounting/manager-cards?'+new URLSearchParams({
+      offset,page_size:20,focus_id:range?'':managerCardFocus,...(range||{})
+    }));
+    const result=await query(range?0:managerCardOffset);
+    if(!current())return;
+    if(range){
+      const found=new Map();
+      let page=result,offset=0;
+      for(;;){
+        for(const card of page.cards||[]){
+          if(found.has(card.id))throw new Error(tr('تغيرت الشفتات أثناء التحميل. أعد عرض الفترة.','Shifts changed. Reload the period.'));
+          found.set(card.id,card);
+        }
+        if(!page.has_more)break;
+        if(!page.cards?.length)throw new Error(tr('تعذر إكمال الفترة.','Incomplete period.'));
+        offset+=20;
+        page=await query(offset);
+        if(!current())return;
+      }
+      result.cards=[...found.values()].sort((a,b)=>Number(!!a.approved_day)-Number(!!b.approved_day));
+      result.has_more=false;managerCardOffset=0;
+    }
     if(!host.isConnected||!['settlements','matching'].includes(tab))return;
     host.querySelector('#ac-filters').hidden=true;host.querySelector('.ac-actions').hidden=true;
     host.querySelector('#ac-description').textContent=tr('افتح بطاقة مدير التوصيل وأكمل كل سائق لحاله. اعتمد ورقة الموازنة عند مراجعتها، والكاش عند وصوله للخزنة؛ كل واحدة بوقتها.','Open a delivery manager card and complete each driver independently. Approve the balance paper when reviewed, and cash when physically received.');
     const cards=result.cards||[],rows=cards.flatMap(c=>c.drivers),states=settlementStates();
-host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-shift-filter"><label>${text('ابحث بالمدير أو تاريخ التشغيل أو رقم الشفت أو اسم السائق','Search manager, operating date or shift number')}<input type="search" data-manager-search></label><label>${text('حالة الشفت','Shift state')}<select data-manager-status><option value="all">${text('الكل','All')}</option><option value="pending">${text('يحتاج إجراء','Action needed')}</option><option value="approved">${text('المراجعة معتمدة','Review approved')}</option></select></label><p>${text('البحث في البطاقات المحملة في هذه الصفحة؛ استخدم التالي للفترات الأقدم.','Search covers cards loaded on this page; use Next for older periods.')} <strong data-visible-shifts></strong></p></div><div class="ac-shift-cards">`+cards.map(c=>`<details class="ac-manager-card panel" data-manager-card="${esc(c.id)}" ${c.id===openId||openCards.has(c.id)?'open':''}><summary><span class="ac-shift-identity"><small>${c.period==='morning'?text('الشفت الصباحي','Morning shift'):text('الشفت المسائي','Evening shift')} · <bdi>${esc(c.day)}</bdi></small><strong>${esc(c.manager_name)}</strong><small>${text('فترة التشغيل','Operating period')}: <bdi>${c.opened_at?dateTime(c.opened_at):'—'}</bdi> — <bdi>${c.closed_at?dateTime(c.closed_at):'—'}</bdi>${c.shift_no?' · '+esc(c.shift_no):''}</small></span><span class="ac-shift-state" data-ready="${!!c.approved_day}">${c.final_complete?text('مكتمل نهائيًا','Fully settled'):c.approved_day?text('المراجعة معتمدة • التسوية معلقة','Review approved • settlement pending'):c.ready?text('جاهز لاعتماد الشفت','Ready for shift approval'):text('يحتاج إجراء','Action needed')}</span><span class="ac-shift-progress"><strong><bdi>${c.review_completed??0} / ${c.expected_driver_count??c.total}</bdi></strong><small>${text('مراجعات السائقين','Driver reviews')}</small><progress max="100" value="${c.completion_percent}" aria-label="${text('استكمال متطلبات المراجعة المحاسبية فقط','Accounting review requirements only')}"></progress></span><span class="ac-shift-open-label">${text('فتح الشفت وإجراءات السائقين','Open shift and driver actions')} <span aria-hidden="true">⌄</span></span>${!c.approved_day?managerCardNext(c):''}</summary>${c.approved_day?managerCardNext(c):''}${workSteps(c)}${managerCardDrivers(c)}<details class="ac-shift-audit"><summary>${text('تفاصيل المتطلبات والموانع','Requirements and blockers')}</summary><p class="ac-shift-meta">${text('وقت الشفت','Shift time')}: ${c.opened_at?dateTime(c.opened_at):'—'} → ${c.closed_at?dateTime(c.closed_at):'—'} · ${text('النطاق','Scope')}: ${esc((c.branch_names||[]).join(' / ')||'—')}</p><div class="ac-card-metrics"><span>${text('السواقين','Drivers')}: ${c.expected_driver_count??c.total}</span><span>${text('المتبقي','Remaining')}: ${c.remaining_count??Math.max(0,c.total-(c.review_completed||0))}</span><span>${text('يحتاج مراجعة فرق','Variance review needed')}: ${c.review_needed_count??0}</span><span>${text('الموازنات المعتمدة','Approved balances')}: ${c.balance_completed} / ${c.expected_driver_count??c.total}</span><span>${text('الكاش المستلم','Cash received')}: ${c.cash_completed} / ${c.expected_driver_count??c.total}</span><span>${text('سائقون متأخرون','Overdue drivers')}: ${c.overdue_count??0}</span><span>${text('مستحقات التقفيلة المسواة — كاش وشبكة مسجلة','Closure obligations settled — cash and recorded card')}: ${c.completed??0} / ${c.expected_driver_count??c.total}</span>${c.outstanding_receivable_halalas>0?`<span>${text('مبالغ لنا باقية تحت المتابعة','Receivables still under follow-up')}: ${esc(money(c.outstanding_receivable_halalas))}</span>`:''}${c.outstanding_payable_halalas>0?`<span>${text('مبالغ علينا باقية تحت المتابعة','Payables still under follow-up')}: ${esc(money(c.outstanding_payable_halalas))}</span>`:''}</div>${c.operationally_closed===false?`<p class="notice ac-shortage">${text('تجاوز شفت المدير وقت نهايته وما زال مفتوحًا؛ مدير التوصيل مسؤول عن استكمال إجراءات النهاية. لم يقفل أو يعتمد ماليًا.','Manager shift passed its end time and remains open; the delivery manager must complete end-of-duty procedures. No financial close or approval was made.')}${c.manager_completion_due_at?' · '+dateTime(c.manager_completion_due_at):''}</p>`:c.financial_ledger_closed===false?`<p class="notice">${text('انتهت المناوبة تشغيليًا؛ بانتظار استكمال جرد الأكياس والإسناد المحاسبي. لم تعتمد ماليًا.','Duty ended operationally; bag counts and accounting allocation remain pending. Not financially approved.')}</p>`:''}${c.pending_driver_count?`<p class="ac-note">${text('تقفيلات سائقين بانتظار اكتمال السجلات: ','Driver closures awaiting complete records: ')}${c.pending_driver_count}</p>`:''}${managerCardBlockers(c)}</details>${c.manager_report_id?`<p><a href="/api/accounting/driver-settlements/${encodeURIComponent(c.manager_report_id)}/print" target="_blank" rel="noopener">${text('تقفيلة المدير المحفوظة','Saved manager closure')}</a></p>`:''}<p class="ac-note">${text('اعتماد المراجعة لا يثبت سداد المستحقات أو مطابقة البنك.','Review approval does not establish settlement of outstanding amounts or bank matching.')}</p>${c.due_on?`<p class="${c.overdue?'ac-shortage':'ac-note'}">${text('آخر موعد للإقفال: ','Closure deadline: ')}${dateTime(c.due_at)}${c.overdue?text(' — متأخر',' — overdue'):''}</p>`:''}<div class="ac-table" tabindex="0"><table><thead><tr>${[tr('السائق','Driver'),tr('الشبكة','Card'),tr('الكاش المطلوب','Cash due'),tr('الكاش المستلم','Cash received'),tr('العجز','Shortage'),tr('الفائض','Surplus'),tr('الحالة والإجراء','Status and action')].map(s=>`<th>${esc(s)}</th>`).join('')}</tr></thead><tbody>${c.drivers.map(r=>settlementDriverRow(r,states)).join('')}</tbody></table></div>${c.approved_day?dayLinks(c.approved_day.id):options.can_review?`<button type="button" data-day-approve="${esc(c.id)}" ${!c.ready?'disabled':''}>${text('اعتماد مراجعة الشفت وإصدار التقرير','Approve shift review and issue report')}</button><p>${text('يتاح بعد توثيق الموازنة والكاش واعتماد معالجة الفروق. المبلغ المستحق يبقى ظاهرًا تحت المتابعة.','Available after documented balance, cash and approved variance treatment. Outstanding amounts remain visible under follow-up.')}</p>`:''}</details>`).join('')+'</div>'+(!cards.length?`<p class="ac-empty-state">${text('لا توجد تقفيلات مديرين ضمن نطاقك','No manager closures in your scope')}</p>`:'');
+    for(const c of cards){
+      for(const r of c.drivers){
+        // A shared bag is not an individual brand's receipt.
+        const linked=(c.cash_bags||[]).filter(b=>b.count_id&&b.shift_ids?.length===1&&b.shift_ids[0]===r.shift_id);
+        if(linked.length===1&&!r.cash_recorded&&linked[0].counted_at&&Number.isSafeInteger(linked[0].received_cash_halalas)){
+          r.countedBag=linked[0];
+        }
+      }
+    }
+host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-shift-filter"><label>${text('ابحث بالمدير أو تاريخ التشغيل أو رقم الشفت أو اسم السائق','Search manager, operating date or shift number')}<input type="search" data-manager-search></label><label>${text('حالة الشفت','Shift state')}<select data-manager-status><option value="all">${text('الكل','All')}</option><option value="pending">${text('يحتاج إجراء','Action needed')}</option><option value="approved">${text('المراجعة معتمدة','Review approved')}</option></select></label><p>${text('البحث ضمن النتائج المعروضة.','Search within these results.')} <strong data-visible-shifts></strong></p></div><div class="ac-shift-cards">`+cards.map(c=>`<details class="ac-manager-card panel" data-manager-card="${esc(c.id)}" ${c.id===openId||openCards.has(c.id)?'open':''}><summary><span class="ac-shift-identity"><small>${c.period==='morning'?text('الشفت الصباحي','Morning shift'):text('الشفت المسائي','Evening shift')} · <bdi>${esc(c.day)}</bdi></small><strong>${esc(c.manager_name)}</strong><small>${text('فترة التشغيل','Operating period')}: <bdi>${c.opened_at?dateTime(c.opened_at):'—'}</bdi> — <bdi>${c.closed_at?dateTime(c.closed_at):'—'}</bdi>${c.shift_no?' · '+esc(c.shift_no):''}</small></span><span class="ac-shift-state" data-ready="${dailyDone(c)}">${dailyDone(c)?text('مكتمل محاسبيًا','Daily close complete'):c.approved_day?text('المراجعة معتمدة • التسوية معلقة','Review approved • settlement pending'):c.ready?text('جاهز لاعتماد الشفت','Ready for shift approval'):text('يحتاج إجراء','Action needed')}</span><span class="ac-shift-progress"><strong><bdi>${c.review_completed??0} / ${c.expected_driver_count??c.total}</bdi></strong><small>${text('مراجعات السائقين','Driver reviews')}</small><progress max="100" value="${c.completion_percent}" aria-label="${text('استكمال متطلبات المراجعة المحاسبية فقط','Accounting review requirements only')}"></progress></span><span class="ac-shift-open-label">${text('فتح الشفت وإجراءات السائقين','Open shift and driver actions')} <span aria-hidden="true">⌄</span></span>${!c.approved_day?managerCardNext(c):''}</summary>${c.approved_day?managerCardNext(c):''}${workSteps(c)}${managerCardDrivers(c)}<details class="ac-shift-audit"><summary>${text('تفاصيل المتطلبات والموانع','Requirements and blockers')}</summary><p class="ac-shift-meta">${text('وقت الشفت','Shift time')}: ${c.opened_at?dateTime(c.opened_at):'—'} → ${c.closed_at?dateTime(c.closed_at):'—'} · ${text('النطاق','Scope')}: ${esc((c.branch_names||[]).join(' / ')||'—')}</p><div class="ac-card-metrics"><span>${text('السواقين','Drivers')}: ${c.expected_driver_count??c.total}</span><span>${text('المتبقي','Remaining')}: ${c.remaining_count??Math.max(0,c.total-(c.review_completed||0))}</span><span>${text('يحتاج مراجعة فرق','Variance review needed')}: ${c.review_needed_count??0}</span><span>${text('الموازنات المعتمدة','Approved balances')}: ${c.balance_completed} / ${c.expected_driver_count??c.total}</span><span>${text('الكاش المستلم','Cash received')}: ${c.cash_completed} / ${c.expected_driver_count??c.total}</span><span>${text('سائقون متأخرون','Overdue drivers')}: ${c.overdue_count??0}</span><span>${text('مستحقات التقفيلة المسواة — كاش وشبكة مسجلة','Closure obligations settled — cash and recorded card')}: ${c.completed??0} / ${c.expected_driver_count??c.total}</span>${c.outstanding_receivable_halalas>0?`<span>${text('مبالغ لنا باقية تحت المتابعة','Receivables still under follow-up')}: ${esc(money(c.outstanding_receivable_halalas))}</span>`:''}${c.outstanding_payable_halalas>0?`<span>${text('مبالغ علينا باقية تحت المتابعة','Payables still under follow-up')}: ${esc(money(c.outstanding_payable_halalas))}</span>`:''}</div>${c.operationally_closed===false?`<p class="notice ac-shortage">${text('تجاوز شفت المدير وقت نهايته وما زال مفتوحًا؛ مدير التوصيل مسؤول عن استكمال إجراءات النهاية. لم يقفل أو يعتمد ماليًا.','Manager shift passed its end time and remains open; the delivery manager must complete end-of-duty procedures. No financial close or approval was made.')}${c.manager_completion_due_at?' · '+dateTime(c.manager_completion_due_at):''}</p>`:c.financial_ledger_closed===false?`<p class="notice">${text('انتهت المناوبة تشغيليًا؛ بانتظار استكمال جرد الأكياس والإسناد المحاسبي. لم تعتمد ماليًا.','Duty ended operationally; bag counts and accounting allocation remain pending. Not financially approved.')}</p>`:''}${c.pending_driver_count?`<p class="ac-note">${text('تقفيلات سائقين بانتظار اكتمال السجلات: ','Driver closures awaiting complete records: ')}${c.pending_driver_count}</p>`:''}${managerCardBlockers(c)}</details>${c.manager_report_id?`<p><a href="/api/accounting/driver-settlements/${encodeURIComponent(c.manager_report_id)}/print" target="_blank" rel="noopener">${text('تقفيلة المدير المحفوظة','Saved manager closure')}</a></p>`:''}<p class="ac-note">${text('اعتماد المراجعة لا يثبت سداد المستحقات أو مطابقة البنك.','Review approval does not establish settlement of outstanding amounts or bank matching.')}</p>${c.due_on?`<p class="${c.overdue?'ac-shortage':'ac-note'}">${text('آخر موعد للإقفال: ','Closure deadline: ')}${dateTime(c.due_at)}${c.overdue?text(' — متأخر',' — overdue'):''}</p>`:''}<div class="ac-table" tabindex="0"><table><thead><tr>${[tr('السائق','Driver'),tr('الشبكة','Card'),tr('الكاش المطلوب','Cash due'),tr('الكاش المستلم','Cash received'),tr('العجز','Shortage'),tr('الفائض','Surplus'),tr('الحالة والإجراء','Status and action')].map(s=>`<th>${esc(s)}</th>`).join('')}</tr></thead><tbody>${c.drivers.map(r=>settlementDriverRow(r,states)).join('')}</tbody></table></div>${c.approved_day?dayLinks(c.approved_day.id):options.can_review?`<button type="button" data-day-approve="${esc(c.id)}" ${!c.ready?'disabled':''}>${text('اعتماد مراجعة الشفت وإصدار التقرير','Approve shift review and issue report')}</button><p>${text('يتاح بعد توثيق الموازنة والكاش واعتماد معالجة الفروق. المبلغ المستحق يبقى ظاهرًا تحت المتابعة.','Available after documented balance, cash and approved variance treatment. Outstanding amounts remain visible under follow-up.')}</p>`:''}</details>`).join('')+'</div>'+(!cards.length?`<p class="ac-empty-state">${text('لا توجد تقفيلات مديرين ضمن نطاقك','No manager closures in your scope')}</p>`:'');
+    const picker=host.querySelector('[data-cc-period]');
+    if(picker?.addEventListener)picker.addEventListener('submit',event=>{
+      event.preventDefault();
+      guarded(async()=>{
+        const fd=new FormData(picker),start=fd.get('start'),end=fd.get('end');
+        if(start>end||Date.parse(end)-Date.parse(start)>366*86400000)throw new Error(tr('تحقق من ترتيب التاريخين واختر فترة لا تتجاوز سنة.','Select a valid period up to one year.'));
+        const previous=host.__dailyRange;
+        host.__dailyRange={start,end};
+        try{await loadManagerCards();}catch(err){host.__dailyRange=previous;throw err;}
+        managerCardFocus='';view.dailyRange=host.__dailyRange;saveManagerCardView();
+      });
+    });
+    host.querySelector('[data-cc-archive]')?.addEventListener?.('click',()=>guarded(async()=>{
+      host.__dailyRange=null;managerCardFocus='';managerCardOffset=0;
+      await loadManagerCards();
+    }));
     if(managerCardOffset||result.has_more){
       host.querySelector('#ac-results').insertAdjacentHTML('beforeend',`<nav class="ac-card-pages" aria-label="${text('صفحات شفتات المحاسبة','Accounting shift pages')}"><button type="button" data-manager-page="previous" ${!managerCardOffset?'disabled':''}>${text('السابق','Previous')}</button><span>${text('صفحة','Page')} ${Math.floor(managerCardOffset/20)+1} · ${text('المعلق أولا ثم الأرشيف','Pending first, then archive')}</span><button type="button" data-manager-page="next" ${!result.has_more?'disabled':''}>${text('التالي','Next')}</button></nav>`);
       host.querySelectorAll('[data-manager-page]').forEach(button=>button.onclick=async()=>{managerCardFocus='';managerCardOffset=Math.max(0,managerCardOffset+(button.dataset.managerPage==='next'?20:-20));await loadManagerCards();host.querySelector('#ac-results').scrollIntoView({block:'start'});});
@@ -326,26 +396,37 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
     if(previousCards.length)window.scrollTo({top:position,behavior:'instant'});
     host.querySelectorAll('[data-day-approve]').forEach(b=>b.onclick=()=>modal(tr('اعتماد تقفيلة اليوم','Approve day closure'),`<form class="ac-case-form"><p>${text('يحفظ تقريرًا ثابتًا باسم كل سائق، بالمبالغ والفروقات وسجل التعديلات.','Saves a fixed report per driver with amounts, variances and adjustment history.')}</p><label>${text('ملاحظة الاعتماد','Approval note')}<textarea name="note" required minlength="3" maxlength="2000"></textarea></label><button type="submit">${text('اعتماد وإصدار التقرير','Approve and issue report')}</button></form>`,async fd=>{await mutation('/api/accounting/manager-cards/'+encodeURIComponent(b.dataset.dayApprove)+'/approve-day',{note:fd.get('note')});closeModal();await loadManagerCards(b.dataset.dayApprove);}));
   }
+  function dailyDone(c){return c.daily_complete??!!c.final_complete;}
   function workTags(c){
-    const bags=c.cash_bags||[], tasks=new Set();
-    if(c.final_complete)return ['done'];
-    if(c.overdue)tasks.add('late');
-    if(bags.some(b=>!b.count_id))tasks.add('bags');
-    if(c.financial_ledger_closed===false||(c.pending_drivers||[]).some(d=>d.responsible==='accounting'))tasks.add('allocate');
-    if(c.review_needed_count||c.custody_review_pending||c.outstanding_receivable_halalas||c.outstanding_payable_halalas)tasks.add('variance');
-    if(c.bank_pending_count)tasks.add('bank');
-    if(c.operationally_closed===false||(c.pending_drivers||[]).some(d=>d.responsible==='delivery_manager'))tasks.add('handover');
-    return ['open',...tasks];
+    const tags = [];
+    if(c.bank_pending_count)tags.push('bank');
+    if(dailyDone(c))return [...tags,'done'];
+    tags.push('open');
+    if(!c.approved_day&&(c.overdue||(c.due_at&&Date.parse(c.due_at)<Date.now())))tags.push('late');
+    if(c.cash_bags?.some(b=>!b.count_id))tags.push('bags');
+    if((c.operationally_closed!==false&&c.financial_ledger_closed===false)||c.pending_drivers?.some(d=>d.responsible==='accounting')||
+       c.balance_completed<c.total||c.cash_completed<c.total)tags.push('allocate');
+    if(c.review_needed_count||c.custody_review_pending||c.outstanding_receivable_halalas||c.outstanding_payable_halalas||
+       c.cash_bags?.some(b=>b.accounting_custody_review_required))tags.push('variance');
+    if(c.ready&&!c.approved_day)tags.push('approval');
+    return tags;
   }
   function closeCenter(cards){
-    const tags=[['open','غير مكتمل','Incomplete'],['late','متأخر','Overdue'],['handover','عند التشغيل','Operations'],['bags','جرد الأكياس','Bag counts'],['allocate','الإسناد','Allocation'],['variance','فروق وذمم','Variances and dues'],['bank','البنك','Bank'],['done','مكتمل نهائيًا','Fully settled']];
-    const pending=cards.filter(c=>!c.final_complete&&c.operationally_closed!==false)
+    const tags=[['late','متأخر','Overdue'],['open','غير مكتمل','Incomplete'],['bags','بانتظار الجرد','Bag counts'],['allocate','الإسناد والموازنة','Allocation & balance'],['variance','فروق وذمم','Variances & dues'],['approval','بانتظار الاعتماد','Awaiting approval'],['done','مكتمل محاسبيًا','Daily close complete'],['bank','مطابقة البنك','Bank matching']];
+    const pending=cards.filter(c=>!dailyDone(c)&&!c.approved_day&&c.operationally_closed!==false&&!c.pending_drivers?.some(d=>d.responsible==='delivery_manager'))
       .sort((a,b)=>Number(!!b.overdue)-Number(!!a.overdue)||String(a.day).localeCompare(String(b.day)));
-    const next=pending.find(c=>!workTags(c).includes('handover'))||pending[0];
+    const next=pending[0];
     return `<section class="cc-panel"><h2>${text('المطلوب الآن','Tasks at a glance')}</h2>
+      <form class="cc-period" data-cc-period>
+        <label>${text('من يوم تشغيل','From')}<input type="date" name="start" required value="${esc(host.__dailyRange?.start||options.today||'')}"></label>
+        <label>${text('إلى يوم تشغيل','Through')}<input type="date" name="end" required value="${esc(host.__dailyRange?.end||options.today||'')}"></label>
+        <button type="submit">${text('عرض الفترة','Apply dates')}</button>
+        <button type="button" class="ac-secondary" data-cc-archive>${text('تصفح الأرشيف','Browse archive')}</button>
+      </form>
+      <strong>${host.__dailyRange?text('كل شفتات الفترة','All shifts in period'):text('شفتات صفحة الأرشيف','Archive page')} · ${cards.length}</strong>
       ${next?`<div class="cc-next"><strong>${esc(next.manager_name)} · ${next.period==='morning'?text('صباحي','Morning'):text('مسائي','Evening')} · <bdi>${esc(next.day)}</bdi></strong>
       ${managerCardNext(next)}<button type="button" data-cc-next="${esc(next.id)}">${text('فتح الشفت','Open shift')}</button></div>`:''}
-      <p>${text('شفتات هذه الصفحة حسب الإجراء. اضغط البطاقة للتصفية.','Shifts on this page by task. Select a card to filter.')}</p>
+      <p>${text('قد يظهر الشفت في أكثر من حالة. مطابقة البنك مستقلة عن الإقفال اليومي.','Statuses can overlap. Bank matching is independent of daily close.')}</p>
       <button type="button" class="ac-secondary" aria-expanded="false" data-cc-history>${text('المراجعات والذمم المعلقة لكل الفترات','Review and balance backlog • all dates')}</button>
       <div class="cc-history" data-cc-list hidden></div>
       <div class="cc-tiles">${tags.map(([key,ar,en])=>`<button type="button" aria-pressed="false" data-cc-tag="${key}"><b>${cards.filter(c=>workTags(c).includes(key)).length}</b><span>${text(ar,en)}</span></button>`).join('')}</div></section>`;
@@ -357,7 +438,7 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
       [tr('تقارير السائقين','Driver reports'),c.drivers.length,expected],
       [tr('الموازنة','Balance'),c.balance_completed,expected],
       [tr('استلام الكاش','Cash received'),c.cash_completed,expected],
-      [tr('تمت التسوية','Settled'),c.drivers.filter(r=>r.overall_financially_complete).length,expected]];
+      [tr('التسوية اليومية','Daily settlement'),c.drivers.filter(r=>r.financially_complete).length,expected]];
     const manager=options.can_review&&ctx.openSharedManagerClosure&&c.operationally_closed&&c.financial_ledger_closed===false&&!(c.pending_drivers||[]).length&&bags.every(b=>b.count_id);
     const bank=options.bank_matching_enabled&&options.can_review&&['owner','admin'].includes(user.role);
     return `<div class="cc-steps">${list.map(([label,n,total])=>`<span>${esc(label)} <bdi>${total?String(n??0)+' / '+total:'—'}</bdi></span>`).join('')}</div>
@@ -449,7 +530,7 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
   }
   function managerCardNext(card){
     let next;
-    if(card.final_complete)next=tr('اكتملت جميع إجراءات الشفت.','All shift procedures are complete.');else if(card.approved_day)next=tr('المراجعة معتمدة؛ تابع المبالغ المستحقة ومطابقة البنك إن وجدت.','Review approved; follow outstanding amounts and bank matching where applicable.');
+    if(dailyDone(card))next=card.bank_pending_count?tr('اكتمل الإقفال اليومي. تبقى مطابقة البنك للمراجعة المستقلة.','Daily close complete. Bank matching remains open.'):tr('اكتملت إجراءات الإقفال اليومي.','Daily close complete.');else if(card.approved_day)next=tr('المراجعة معتمدة؛ تابع المبالغ المستحقة ومطابقة البنك إن وجدت.','Review approved; follow outstanding amounts and bank matching where applicable.');
     else if(card.operationally_closed===false)next=tr('مدير التوصيل يستكمل إجراءات نهاية شفته وشفتات السائقين؛ لا تعتبر المناوبة منتهية تلقائيا.','The delivery manager completes end-of-duty procedures for the manager and drivers; the duty is not ended automatically.');
     else if(card.financial_ledger_closed===false||card.pending_drivers?.some(driver=>driver.responsible==='accounting')){
       const bags=card.cash_bags||[];
@@ -459,6 +540,9 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
         :tr('راجع حالة الإقرار والإسناد في بطاقة السائق.','Review the declaration and allocation status on the driver card.');
     }
     else if(card.pending_drivers?.length)next=tr('مدير التوصيل يستكمل تقفيلات السائقين الموضحة أدناه.','The delivery manager completes the driver closures listed below.');
+    else if(card.expected_driver_count===0)next=tr('لا توجد شفتات سائقين مرتبطة. راجع سجل التشغيل قبل الإقفال.','No driver shifts linked. Verify the duty record.');
+    else if(card.cash_bags?.some(b=>!b.count_id))next=tr('استكمل جرد الأكياس المتبقية.','Count the remaining bags.');
+    else if(card.custody_review_pending||card.cash_bags?.some(b=>b.accounting_custody_review_required))next=tr('راجع فرق جرد الكيس قبل الاعتماد.','Review the bag discrepancy.');
     else if(card.cash_completed<card.total)next=tr('وثق النقد المستلم فعليا لكل سائق؛ اترك غير المستلم بانتظار الاستلام.','Record actually received cash per driver; leave unreceived cash pending.');
     else if(card.balance_completed<card.total)next=tr('راجع موازنة الشبكة والكاش واعتمد المبالغ بالأدلة.','Review card and cash balances and approve amounts from evidence.');
     else if(card.review_needed_count)next=tr('افتح معالجة الفرق، وحدد المسؤول عن المتابعة واطلب الاعتماد المستقل.','Open variance treatment, assign a follow-up owner and request independent approval.');

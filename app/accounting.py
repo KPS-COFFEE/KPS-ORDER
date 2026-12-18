@@ -723,6 +723,7 @@ def match_manager_closure(report_id:str,body:FinancialMatch,request:Request,user
 
 
 class DriverBalanceApproval(Note):
+    terminal_image: str | None = Field(default=None,max_length=1400000)
     expected_revision: StrictInt = Field(ge=0)
     bank_halalas: StrictInt = Field(ge=0, le=100000000000)
     cash_due_halalas: StrictInt = Field(ge=0, le=100000000000)
@@ -929,6 +930,36 @@ def save_driver_settlement(c, user, report_id, body, receipt=False):
     return safe(dict(event,action_type=action_type,before=before,after=after))
 
 
+def terminal_slip(encoded):
+    import base64, binascii, io
+    from PIL import Image, ImageOps
+    try:
+        raw=base64.b64decode(encoded,validate=True)
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.format not in ('JPEG','PNG','WEBP') or im.width*im.height>12000000:
+                raise ValueError
+            out=io.BytesIO()
+            clean=ImageOps.exif_transpose(im).convert('RGB')
+            clean.thumbnail((1800,1800))
+            clean.info.clear()
+            clean.save(out,'JPEG',quality=86)
+            if out.tell()>1048576:raise ValueError
+            return out.getvalue()
+    except (OSError,ValueError,binascii.Error,Image.DecompressionBombError):
+        fail('INVALID_SLIP','تعذر قراءة صورة الموازنة. اختر صورة أصغر وواضحة.')
+
+
+@router.get('/driver-settlements/{report_id}/terminal-slip/{revision}')
+def terminal_evidence(report_id:str,revision:int,user=Depends(access)):
+    if not auth.has_permission(user,REVIEW):fail('ACCOUNTING_FORBIDDEN','يلزم تصريح المراجعة.',403)
+    with db.tx() as c:
+        driver_settlement_scope(c,user,report_id,lock=False)
+        proof=c.execute('SELECT jpeg FROM accounting_terminal_evidence WHERE report_id=%s AND revision=%s AND brand_id=%s',
+                        (report_id,revision,user['brand_id'])).fetchone()
+        if not proof:fail('NOT_FOUND','لا يوجد مرفق.',404)
+        return Response(bytes(proof['jpeg']),media_type='image/jpeg',headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
+
+
 @router.post('/driver-settlements/{report_id}/approve-balance')
 def approve_driver_balance(report_id:str,body:DriverBalanceApproval,request:Request,user=Depends(access)):
     if not auth.has_permission(user, REVIEW): fail('ACCOUNTING_FORBIDDEN','صلاحية الاعتماد غير متاحة.',403)
@@ -936,8 +967,18 @@ def approve_driver_balance(report_id:str,body:DriverBalanceApproval,request:Requ
         row=driver_settlement_scope(c,user,report_id)
         from .order_financial_cases import guard_financial_closure
         guard_financial_closure(c,shift_id=row['shift_id'])
+        payload=body.model_dump(exclude={'terminal_image'})
+        if body.terminal_image:
+            payload['slip_digest']=hashlib.sha256(body.terminal_image.encode()).hexdigest()
+        def perform():
+            slip=terminal_slip(body.terminal_image) if body.terminal_image else None
+            event=save_driver_settlement(c,user,report_id,body)
+            if slip:
+                c.execute('INSERT INTO accounting_terminal_evidence(report_id,revision,brand_id,recorded_by,jpeg) VALUES (%s,%s,%s,%s,%s)',
+                          (report_id,event['revision'],user['brand_id'],user['id'],slip))
+            return event
         return db.idempotent(c,user['id'],request.headers.get('Idempotency-Key'),'accounting.driver_balance:'+report_id,
-            body.model_dump(),lambda:save_driver_settlement(c,user,report_id,body))
+            payload,perform)
 
 
 @router.post('/driver-settlements/{report_id}/receive-cash')
@@ -1129,12 +1170,17 @@ def confirm_driver_variance(report_id:str,body:DriverVarianceConfirmation,reques
 
 
 @router.get('/manager-cards')
-def accounting_manager_cards(offset:int=Query(0,ge=0),page_size:int=Query(20,ge=1,le=50),focus_id:str=Query('',max_length=150),user=Depends(access)):
+def accounting_manager_cards(offset:int=Query(0,ge=0),page_size:int=Query(20,ge=1,le=50),focus_id:str=Query('',max_length=150),user=Depends(access),start:str='',end:str=''):
     from .accounting_statements import manager_cards
     with db.tx() as c:
         c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
         bids=[b['id'] for b in branches(c,user)]
-        result=manager_cards(c,user,bids,page_size=page_size,offset=offset)
+        day_range=None
+        if start or end:
+            if not start or not end or focus_id:
+                fail('SHIFT_RANGE','حدد بداية الفترة ونهايتها دون طلب شفت خارجها.')
+            day_range=period(start,end)[:2]
+        result=manager_cards(c,user,bids,page_size=page_size,offset=offset,day_range=day_range)
         if focus_id and not any(card['id']==focus_id for card in result['cards']):
             result['cards'].extend(manager_cards(c,user,bids,manager_shift_ids=[focus_id])['cards'])
         from . import multibrand
@@ -1159,6 +1205,14 @@ def accounting_manager_cards(offset:int=Query(0,ge=0),page_size:int=Query(20,ge=
                         by_manager[manager_id].append(bag)
             for card in result['cards']:
                 card['cash_bags'] = by_manager[card['id']]
+                if any(not bag.get('count_id') or bag.get('accounting_custody_review_required')
+                       for bag in card['cash_bags']):
+                    card['daily_complete']=False
+                    card['ready']=False
+        reports={driver['id']:driver for card in result['cards'] for driver in card['drivers']}
+        if reports:
+            for proof in c.execute('SELECT report_id,revision FROM accounting_terminal_evidence WHERE brand_id=%s AND report_id=ANY(%s)',(user['brand_id'],list(reports))).fetchall():
+                reports[proof['report_id']].setdefault('terminal_proofs',[]).append(proof['revision'])
         return result
 
 
@@ -1216,8 +1270,15 @@ def approve_accounting_day(manager_shift_id:str,body:Note,request:Request,user=D
     from .accounting_statements import approve_day
     with db.tx() as c:
         c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+        def perform():
+            from . import cash_bags,central_operations
+            if central_operations.enabled() and cash_bags.accounting(user):
+                bags=cash_bags.authorized_bags(c,user,manager_ids=[manager_shift_id])
+                if any(not bag.get('count_id') or bag.get('accounting_custody_review_required') for bag in bags):
+                    fail('BAG_REVIEW_PENDING','استكمل جرد الأكياس ومعالجة فروق العهدة قبل الاعتماد.',409)
+            return approve_day(c,user,manager_shift_id,body.note)
         return db.idempotent(c,user['id'],request.headers.get('Idempotency-Key'),'accounting.day:'+manager_shift_id,
-            body.model_dump(),lambda:approve_day(c,user,manager_shift_id,body.note))
+            body.model_dump(),perform)
 
 
 @router.get('/days/{identifier}')

@@ -45,10 +45,13 @@ def closure_state(card):
     if card.get('custody_review_pending'):blockers.append('custody')
     if not card.get('approved_day'):blockers.append('day_review')
     if card.get('blockers') or not card.get('ready'):blockers.append('requirements')
+    # Daily work ends with approved, settled records. Bank receipt remains
+    # independently auditable and still gates final_complete and financial reports.
+    daily_complete=not blockers and not (card.get('outstanding_receivable_halalas') or card.get('outstanding_payable_halalas'))
     bank=sum((d.get('bank_matching') or {}).get('state') not in ('matched','no_card_operations') for d in drivers)
     if bank:blockers.append('bank')
     if any(not d.get('overall_financially_complete') for d in drivers):blockers.append('evidence')
-    return dict(final_complete=not blockers,final_blockers=blockers,bank_pending_count=bank,
+    return dict(daily_complete=daily_complete,final_complete=not blockers,final_blockers=blockers,bank_pending_count=bank,
                 final_completion_percent=100 if not blockers else min(99,100*sum(bool(d.get('overall_financially_complete')) for d in drivers)//max(1,expected)))
 
 
@@ -313,7 +316,7 @@ def manager_scope(user, bids, manager_shift_ids=None):
     return q, args
 
 
-def manager_cards(c,user,bids,manager_shift_ids=None,*,page_size=None,offset=0):
+def manager_cards(c,user,bids,manager_shift_ids=None,*,page_size=None,offset=0,day_range=None):
     from .accounting import driver_settlement_values,variance_confirmation,cash_correction_requests,can_request_cash_correction,TZ
     from .catalog import normalize_city
     from .operations import safe
@@ -328,7 +331,13 @@ def manager_cards(c,user,bids,manager_shift_ids=None,*,page_size=None,offset=0):
         coalesce(m.reporting_operational_date,m.delivery_operational_date,(m.opened_at AT TIME ZONE 'Asia/Riyadh'-interval '4 hours')::date) AS "day",
         (SELECT count(*) FROM shifts child WHERE child.manager_shift_id=m.id AND child.kind='driver') expected_driver_count,
         (SELECT r.id FROM closure_reports r WHERE r.shift_id=m.id AND r.kind='manager' ORDER BY r.version DESC,r.created_at DESC LIMIT 1) manager_report_id """ + scope
-    q+=' ORDER BY EXISTS(SELECT 1 FROM accounting_daily_closures a WHERE a.manager_shift_id=m.id),"day" DESC,m.id'
+    if day_range:
+        q+=""" AND coalesce(m.reporting_operational_date,m.delivery_operational_date,
+          (m.opened_at AT TIME ZONE 'Asia/Riyadh'-interval '4 hours')::date) BETWEEN %s AND %s
+          ORDER BY "day" DESC,m.id"""
+        args.extend(day_range)
+    else:
+        q+=' ORDER BY EXISTS(SELECT 1 FROM accounting_daily_closures a WHERE a.manager_shift_id=m.id),"day" DESC,m.id'
     if page_size is not None:q+=' LIMIT %s OFFSET %s';args.extend([page_size+1,offset])
     manager_rows=c.execute(q,args).fetchall()
     has_more=page_size is not None and len(manager_rows)>page_size
