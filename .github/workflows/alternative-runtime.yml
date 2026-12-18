@@ -1,0 +1,39 @@
+name: Isolated alternative runtime
+on:
+  pull_request:
+    branches: [fix/accounting-close-center-20261218]
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Authenticate scanner and update vulnerability database
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o trivy.tar.gz https://github.com/aquasecurity/trivy/releases/download/v0.76.0/trivy_0.76.0_Linux-64bit.tar.gz
+          echo 'e24b1c51293c1b15e4ba8d45bbc7891ba053f90278ec2698f3562c993e145fe7  trivy.tar.gz' | sha256sum -c -
+          tar -xzf trivy.tar.gz trivy
+          ./trivy image --download-db-only
+      - name: Build isolated accounting image
+        run: docker build -f runtime/Alternative.Dockerfile -t kps-isolated:verify .
+      - name: Scan before any deployment consideration
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          ./trivy image --image-src docker --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 --format json --output scan.json kps-isolated:verify || { jq -r '.Results[].Vulnerabilities[]? | [.Severity,.VulnerabilityID,.PkgName,.InstalledVersion,.FixedVersion] | @tsv' scan.json; exit 1; }
+          jq -e 'any(.Results[]; .Class=="os-pkgs" and .Type=="alpine") and any(.Results[]; .Type=="python-pkg")' scan.json
+      - name: Check accounting, fonts and driver modules offline
+        run: |
+          docker run --network none --read-only --rm --entrypoint python kps-isolated:verify -c '
+          import os, pathlib, ssl, app.accounting, app.accounting_statements, app.auth
+          from PIL import ImageFont
+          assert os.getuid()==10001 and not pathlib.Path("/bin/sh").exists()
+          ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",14)
+          print(ssl.OPENSSL_VERSION)'
