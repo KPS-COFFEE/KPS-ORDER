@@ -49,7 +49,7 @@ def closure_state(card):
     if bank:blockers.append('bank')
     if any(not d.get('overall_financially_complete') for d in drivers):blockers.append('evidence')
     return dict(final_complete=not blockers,final_blockers=blockers,bank_pending_count=bank,
-                financial_completion_percent=100 if not blockers else min(99,100*sum(bool(d.get('overall_financially_complete')) for d in drivers)//max(1,expected)))
+                final_completion_percent=100 if not blockers else min(99,100*sum(bool(d.get('overall_financially_complete')) for d in drivers)//max(1,expected)))
 
 
 def filter_statement(data, driver_ids='', variance='all'):
@@ -449,6 +449,7 @@ def manager_cards(c,user,bids,manager_shift_ids=None,*,page_size=None,offset=0):
         group['completion_scope']='accounting_review'
         group['financial_completion_scope']='closure_cash_and_recorded_card'
         group['bank_settlement_included']=False
+        group['financial_completion_percent']=int(100*group['completed']/max(group['total'],group.get('expected_driver_count',0))) if group['total'] else 0
         group.update(closure_state(group))
         pending=[r for r in group['drivers'] if r['stage']!='cash_received' or not r['period_approval_allowed']]
         reported_shift_ids={r['shift_id'] for r in group['drivers']}
