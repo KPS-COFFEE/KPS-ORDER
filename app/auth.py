@@ -1432,14 +1432,24 @@ def staff_sms_account_approved(row):
         return False
 
 
-def ensure_safe_staff_scope_change(conn,row,new_scope,new_active,*,owner_scope_change=False):
+def ensure_safe_staff_scope_change(conn,row,new_scope,new_active,*,owner_scope_change=False,driver_pause=False):
     """Never strand a running task or the driver's custody by removing its executor."""
     if row['role']=='owner' and not new_active:
         conn.execute("SELECT id FROM users WHERE brand_id=%s AND role='owner' AND active ORDER BY id FOR UPDATE",(row['brand_id'],)).fetchall()
         if not conn.execute("SELECT 1 FROM users WHERE brand_id=%s AND role='owner' AND active AND id<>%s",(row['brand_id'],row['id'])).fetchone():
             raise db.error(409,'LAST_OWNER_PROTECTED','لا يمكن إيقاف آخر مالك نشط.')
     removed=set(row.get('branch_ids',[]))-set(new_scope)
-    if (not new_active) and conn.execute("SELECT 1 FROM shifts WHERE user_id=%s AND status<>'closed'",(row['id'],)).fetchone():
+    released = ""
+    if driver_pause and row['role']=='driver':
+        # Only explicit owner pause, never archive, identity swap or role change.
+        # A confirmed handover is immutable; accounting keeps the original user.
+        released = """ AND NOT (kind='driver' AND status='submitted'
+          AND to_jsonb(shifts)->>'staffing_ended_at' IS NOT NULL
+          AND coalesce(submission->>'physical_state','')='received'
+          AND submission->>'shared_declaration_id' IS NOT NULL
+          AND submission->>'physical_receipt_id' IS NOT NULL
+          AND coalesce(submission->>'financial_state','')='awaiting_allocation')"""
+    if (not new_active) and conn.execute("SELECT 1 FROM shifts WHERE user_id=%s AND status<>'closed'"+released,(row['id'],)).fetchone():
         raise db.error(409,'STAFF_OPEN_SHIFT','أغلق الشفت وسلّم العهدة قبل إيقاف الحساب.')
     if (not new_active) and conn.execute("SELECT 1 FROM driver_tasks WHERE driver_id=%s AND status NOT IN ('delivered','cancelled','transferred','reassigned')",(row['id'],)).fetchone():
         raise db.error(409,'STAFF_OPEN_TASKS','أعد إسناد مهام الموظف قبل إيقاف حسابه.')
@@ -1453,7 +1463,7 @@ def ensure_safe_staff_scope_change(conn,row,new_scope,new_active,*,owner_scope_c
     if removed and row['role'] in {'driver','delivery_manager','delivery_staff'}:
         # Future grants are independent of an owner-approved duty whose physical
         # custody already ended. Keep its immutable branch scope for accounting.
-        historical = " AND NOT (status='submitted' AND to_jsonb(shifts)->>'staffing_ended_at' IS NOT NULL)" if owner_scope_change else ''
+        historical = " AND NOT (status='submitted' AND to_jsonb(shifts)->>'staffing_ended_at' IS NOT NULL)" if owner_scope_change else released
         if conn.execute("SELECT 1 FROM shifts WHERE user_id=%s AND status<>'closed' AND branch_ids ?| %s"+historical,(row['id'],list(removed))).fetchone():
             raise db.error(409,'STAFF_OPEN_SHIFT','سلّم المناوبة والعهدة قبل سحب نطاق الشفت المفتوح.')
 
@@ -1957,7 +1967,7 @@ def manage_staff(identifier:str,body:StaffLifecycleBody,user=Depends(require_rol
             raise db.error(409,'STAFF_NOT_ARCHIVED','الموظف غير محذوف.')
         if archived and body.action not in {'restore','archive'}:
             raise db.error(409,'STAFF_ARCHIVED','استعد الموظف المحذوف أولًا.')
-        ensure_safe_staff_scope_change(conn,row,[],False)
+        ensure_safe_staff_scope_change(conn,row,[],False,driver_pause=body.action=='pause')
         # Archive only the account; operational and financial history is retained.
         state={'pause':'paused','archive':'archived','restore':'paused','reinvite':'pending_email'}[body.action]
         if body.action=='reinvite':
