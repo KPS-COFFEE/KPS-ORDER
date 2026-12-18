@@ -42,7 +42,8 @@ def odometer_floor(log):
         readings=[r for r in readings if r.get('recorded_at','')>checkpoint['recorded_at']]
     return max([checkpoint.get('odometer_km',0),*[r.get('odometer_km',0) for r in readings]])
 
-def start(c,user,target,inspection):
+def start(c,user,target,inspection,*,opening=None):
+    physical_floor=0
     if inspection is None:raise db.error(422,'VEHICLE_INSPECTION_REQUIRED','أكمل فحص المركبة وقراءة العداد والبنزين لفتح شفت السائق.')
     vehicle=dict(target.get('vehicle') or {})
     plate=re.sub(r'\s+', '', str(vehicle.get('plate','')).upper())
@@ -67,7 +68,7 @@ def start(c,user,target,inspection):
             # brand path does below; pre-correction history is not a new floor.
             last=c.execute("SELECT max((coalesce(x.after_metrics,l.metrics)->>'end_odometer')::numeric) km FROM fleet_operating_segments l JOIN fleet_vehicles v ON v.id=l.vehicle_id LEFT JOIN LATERAL(SELECT after_metrics FROM vehicle_log_corrections WHERE shift_id=l.shift_id AND NOT l.multi_vehicle ORDER BY revision DESC LIMIT 1) x ON true WHERE v.plate_key=%s AND (v.details->'odometer_checkpoint' IS NULL OR l.returned_at>(v.details->'odometer_checkpoint'->>'recorded_at')::timestamptz)",(plate,)).fetchone()
             physical_floor=max([int(last['km'] or 0),*[int(card['details'].get('odometer_km') or 0) for card in cards]])
-            if inspection.odometer_km<physical_floor:
+            if not opening and inspection.odometer_km<physical_floor:
                 raise db.error(422,'ODOMETER_DECREASE','قراءة العداد أقل من آخر قراءة للسيارة عبر سجلات التشغيل.')
         vid='veh_'+hashlib.md5((target['brand_id']+':'+plate).encode()).hexdigest()
         c.execute('INSERT INTO fleet_vehicles(id,brand_id,plate_key,plate,details) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',(vid,target['brand_id'],plate,vehicle['plate'],db.json(vehicle)))
@@ -88,15 +89,16 @@ def start(c,user,target,inspection):
         if checkpoint:
             last=c.execute("SELECT max((coalesce(x.after_metrics,l.metrics)->>'end_odometer')::numeric) km FROM fleet_operating_segments l LEFT JOIN LATERAL(SELECT after_metrics FROM vehicle_log_corrections WHERE shift_id=l.shift_id AND NOT l.multi_vehicle ORDER BY revision DESC LIMIT 1) x ON true WHERE l.vehicle_id=%s AND l.returned_at>%s::timestamptz",(v['id'],checkpoint['recorded_at'])).fetchone()
             vehicle['odometer_km']=v['details']['odometer_km']
-        if last['km'] is not None and inspection.odometer_km<last['km']:
+        if not opening and last['km'] is not None and inspection.odometer_km<last['km']:
             raise db.error(422,'ODOMETER_DECREASE','قراءة العداد أقل من آخر قراءة للسيارة، حتى عند تغيير السائق.')
     previous=c.execute("SELECT vehicle_log FROM shifts WHERE user_id=%s AND kind='driver' AND vehicle_log->'end' IS NOT NULL ORDER BY opened_at DESC LIMIT 1",(target['id'],)).fetchone()
     floor=vehicle.get('odometer_km',0) or 0
     if previous and previous['vehicle_log'].get('vehicle',{}).get('plate')==vehicle.get('plate') and (not plate or not v['details'].get('odometer_checkpoint') or previous['vehicle_log']['end'].get('recorded_at','')>v['details']['odometer_checkpoint']['recorded_at']):
         floor=max(floor,previous['vehicle_log']['end']['odometer_km'])
-    if inspection.odometer_km<floor:raise db.error(422,'ODOMETER_DECREASE','قراءة العداد أقل من آخر قراءة مسجلة للمركبة.')
     reference=max(floor,int(last['km'] or 0) if plate else 0)
-    if reference:delivery_meter.jump(reference, inspection.odometer_km)
+    if not delivery_meter.route(c,user,opening,{'vehicle':vehicle},'فتح',max(reference,physical_floor),inspection.odometer_km):
+        if inspection.odometer_km<max(reference,physical_floor):raise db.error(422,'ODOMETER_DECREASE','قراءة العداد أقل من آخر قراءة مسجلة للمركبة.')
+        if reference:delivery_meter.jump(reference, inspection.odometer_km)
     return {'version':1,'vehicle':vehicle,'start':stamp(c,user,inspection),'refuels':[]}
 
 def finish(c,user,shift,inspection):
@@ -116,8 +118,11 @@ def finish(c,user,shift,inspection):
     consume(c,user,shift,inspection,'end',(shift.get('vehicle_log') or {}).get('vehicle') or {})
     log=dict(shift.get('vehicle_log') or {})
     floor=odometer_floor(log)
-    if inspection.odometer_km<floor:raise db.error(422,'ODOMETER_DECREASE','قراءة النهاية لا تقل عن البداية أو آخر تعبئة.')
-    delivery_meter.movement(c,shift['id'],log,inspection.odometer_km)
+    same = inspection.odometer_km == (log.get('start') or {}).get('odometer_km')
+    unchanged = same and bool(c.execute("SELECT 1 FROM effective_driver_tasks WHERE shift_id=%s AND status='delivered' LIMIT 1",(shift['id'],)).fetchone())
+    if not delivery_meter.route(c,user,shift,log,'إقفال',floor,inspection.odometer_km,unchanged=unchanged):
+        if inspection.odometer_km<floor:raise db.error(422,'ODOMETER_DECREASE','قراءة النهاية لا تقل عن البداية أو آخر تعبئة.')
+        delivery_meter.movement(c,shift['id'],log,inspection.odometer_km)
     # Returned closures retain every earlier ending inspection in the audit trail.
     log['end']=stamp(c,user,inspection)
     c.execute('UPDATE shifts SET vehicle_log=%s WHERE id=%s',(db.json(log),shift['id']))

@@ -208,6 +208,7 @@ def inbox(
             stale()
         return {
             "rows": records(c, user, lo, hi),
+            "unassigned": [] if user["role"]=="driver" else missing_vehicle(c,user),
             "cases": cases(c, user, lo, hi),
             "start": lo,
             "end": hi,
@@ -497,6 +498,15 @@ def history(c, user, lo, hi):
         WHERE z.brand_id=%s AND z.action IN ('review','reject') AND (z.created_at AT TIME ZONE 'Asia/Riyadh')::date BETWEEN %s AND %s""",
         (user["brand_id"], lo, hi),
     ).fetchall()
+    events += c.execute("""SELECT 'review' AS action,a.created_at,a.actor_id,u.display_name actor_name,
+         'دون إسناد' AS plate,d.display_name driver_name,a.details->>'reason' reason,
+         jsonb_build_object('odometer_km',n.details->'reading') AS original,
+         jsonb_build_object('odometer_km',n.details->'reading') AS approved
+         FROM audit_events a JOIN audit_events n ON n.id=a.entity_id AND n.action='vehicle.unassigned_meter'
+         JOIN shifts s ON s.id=n.entity_id JOIN users d ON d.id=s.user_id JOIN users u ON u.id=a.actor_id
+         WHERE a.action='vehicle.notice_checked' AND s.brand_id=%s
+         AND (a.created_at AT TIME ZONE 'Asia/Riyadh')::date BETWEEN %s AND %s""",
+         (user["brand_id"],lo,hi)).fetchall()
     return sorted(events, key=lambda e: e["created_at"], reverse=True)
 
 
@@ -519,7 +529,7 @@ def pending(user=Depends(auth.current_user)):
             + condition,
             [user["brand_id"], *args],
         ).fetchone()["n"]
-        return {"enabled": True, "pending": n}
+        return {"enabled": True, "pending": n + missing_vehicle(c,user,count=True)}
 
 
 class Tank(BaseModel):
@@ -587,3 +597,46 @@ def tank(body: Tank, request: Request, user=Depends(auth.current_user)):
             body.model_dump(),
             save,
         )
+
+
+def missing_vehicle(c, user, *, count=False, notice_id=None):
+    """A shift with no fleet foreign key still needs a scoped review."""
+    condition, args = scope(user, "d")
+    if not fleet.unrestricted_owner(user):
+        condition += " AND s.branch_ids <@ %s::jsonb AND jsonb_array_length(s.branch_ids)>0"
+        args.append(db.json(user.get("branch_ids") or []))
+    if notice_id:
+        condition += " AND a.id=%s"
+        args.append(notice_id)
+    fields = "count(*) n" if count else """a.id,a.created_at,a.details->>'message' message,
+        s.id shift_id,d.display_name driver_name,s.reporting_operational_date AS day"""
+    result = c.execute("SELECT " + fields + """
+        FROM audit_events a JOIN shifts s ON s.id=a.entity_id JOIN users d ON d.id=s.user_id
+        WHERE a.action='vehicle.unassigned_meter' AND a.entity_type='shift' AND s.brand_id=%s
+        AND NOT EXISTS (SELECT 1 FROM audit_events done WHERE done.action='vehicle.notice_checked'
+                         AND done.entity_id=a.id AND done.entity_type='meter_notice')
+        AND """ + condition + ("" if count else " ORDER BY a.created_at DESC"),
+        [user["brand_id"], *args])
+    return result.fetchone()["n"] if count else result.fetchall()
+
+
+class NoticeCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
+    notice_id: str = Field(min_length=1,max_length=128)
+    reason: str = Field(min_length=3,max_length=500,pattern=r"^[^\x00]+$")
+
+
+@router.post("/notice-check")
+def check_notice(body: NoticeCheck, request: Request, user=Depends(auth.current_user)):
+    with db.tx() as c:
+        require_reviewer(c,user)
+        def save():
+            c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",("vehicle-notice:"+body.notice_id,))
+            rows=missing_vehicle(c,user,notice_id=body.notice_id)
+            if not rows:
+                stale()
+            db.audit(c,user["id"],"vehicle.notice_checked","meter_notice",body.notice_id,
+                     {"reason":body.reason,"shift_id":rows[0]["shift_id"]})
+            return {"checked":True}
+        return db.idempotent(c,user["id"],request.headers.get("Idempotency-Key"),
+                             "vehicle.notice:"+user["brand_id"],body.model_dump(),save)

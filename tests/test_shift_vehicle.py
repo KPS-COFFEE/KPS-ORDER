@@ -169,3 +169,43 @@ def test_two_hundred_tasks_use_three_compact_columns(live_app,chromium_browser):
         assert cards.nth(1).bounding_box()['y']>cards.nth(0).bounding_box()['y']
         assert not errors
     finally:context.close()
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("car,end",[(True,900),(True,4000),(True,800),(False,900)])
+def test_meter_review_never_replaces_driver_or_cash_handover(ops,car,end):
+    from test_fleet import delegate
+    actor,post,order,_=ops
+    delegate(actor)
+    with db.tx() as c:
+        c.execute("INSERT INTO delivery_vehicle_reviewers VALUES ('ops-brand','ops-fawzi')")
+        if car:
+            c.execute("UPDATE users SET vehicle=%s WHERE id='ops-driver'",
+                      (db.json(dict(plate='TEST CHECK CAR',type='Test car',odometer_km=1000)),))
+    manager=post('manager','/api/shifts',dict(kind='manager',branch_ids=['ops-branch']))['shift']['id']
+    sid=post('driver','/api/shifts',dict(kind='driver',manager_shift_id=manager,vehicle_inspection=inspection(900)))['shift']['id']
+    delivered(post,order,sid)
+    begin_driver_closure(post,sid)
+    submit='/api/shifts/'+sid+'/submit'
+    values=dict(terminal_total_halalas=0,counted_halalas=1000,handover_halalas=1000,
+                vehicle_inspection=inspection(end),
+                handover=dict(recipient_user_id='ops-manager',to_shift_id=manager,reference='TEST CASH'))
+    post('driver',submit,dict(values,handover_halalas=800),status=422)
+    post('driver',submit,values)
+    with db.tx() as c:
+        transfer=c.execute('SELECT id FROM custody_transfers WHERE from_shift_id=%s AND closure',(sid,)).fetchone()['id']
+        log=c.execute('SELECT vehicle_log FROM shifts WHERE id=%s',(sid,)).fetchone()['vehicle_log']
+        assert (log['start']['odometer_km'],log['end']['odometer_km'])==(900,end)
+    post('manager','/api/shifts/'+sid+'/approve',status=409)
+    post('manager','/api/custody/'+transfer+'/confirm')
+    post('manager','/api/shifts/'+sid+'/approve')
+    base='/api/driver-checks/review'
+    assert actor('fawzi').get(base+'/pending').json()['pending']==(1 if car else 2)
+    records=actor('fawzi').get(base+'/inbox').json()
+    if car:
+        assert len(records['cases'])==1 and 'إقفال' in records['cases'][0]['message']
+    else:
+        body=dict(notice_id=records['unassigned'][0]['id'],reason='TEST verified')
+        post('driver',base+'/notice-check',body,status=403)
+        post('fawzi',base+'/notice-check',body)
+        post('fawzi',base+'/notice-check',body,status=409)
