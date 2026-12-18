@@ -1,4 +1,4 @@
-name: Isolated alternative runtime
+name: Isolated multilingual receipt trial
 on:
   pull_request:
     branches: [fix/accounting-close-center-20261218]
@@ -13,20 +13,31 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Identify affected image builds
-        run: grep -lE 'requirements-security-tests.lock|rollback_prepare_compat.py' .github/workflows/*.yml
-      - name: Build verified barcode test library for musl
+      - name: Verify identical receipt test code in read-only alternative
         run: |
           set -euo pipefail
-          target=$RUNNER_TEMP/musl-tools
-          mkdir -p "$target"
-          docker run --rm -i -v "$target:/out" python:3.12-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 sh -eu <<'BUILD'
-          apk add --no-cache build-base cmake py3-pybind11-dev curl
-          curl --fail --retry 3 -Lo src.tgz https://files.pythonhosted.org/packages/d9/f2/b781bf6119abe665069777e3c0f154752cf924fe8a55fca027243abbc555/zxing_cpp-2.3.0.tar.gz
-          echo '3babedb67a4c15c9de2c2b4c42d70af83a6c85780c1b2d9803ac64c6ae69f14e  src.tgz' | sha256sum -c -
-          tar xzf src.tgz
-          cmake -S zxing_cpp-2.3.0 -B obj -DZXING_DEPENDENCIES=LOCAL -DPython3_EXECUTABLE=/usr/local/bin/python -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
-          cmake --build obj -j 3 --target zxingcpp
-          cp obj/zxingcpp*.so /out/
-          PYTHONPATH=/out python -c 'import zxingcpp; assert zxingcpp.read_barcode'
+          python - <<'PY'
+          import ast,pathlib
+          source=pathlib.Path('tests/test_receipt_customer_privacy.py')
+          test=next(n for n in ast.parse(source.read_text()).body if getattr(n,'name','').startswith('test_browser_receipt'))
+          assert test.body[-1].value.func.attr=='run'
+          exec(compile(ast.Module(body=test.body[:-1], type_ignores=[]),str(source),'exec'),{'__file__':str(source),'Path':pathlib.Path},env:={})
+          pathlib.Path('/tmp/receipt.js').write_text(env['script'])
+          PY
+          docker build -f runtime/Alternative.Dockerfile -t trial .
+          mkdir -p /tmp/native
+          docker run --rm -i -v /tmp/native:/out python:3.12-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 sh -eu <<'BUILD'
+          apk add --no-cache nodejs icu-data-full
+          mkdir -p /out/node-libs
+          cp /usr/bin/node /out/node
+          mkdir -p /out/icu
+          find /usr/share/icu /usr/lib -name 'icudt*.dat' -exec cp -L {} /out/icu/ \;
+          test -s "$(find /out/icu -name 'icudt*.dat' | head -1)"
+          ldd /usr/bin/node | awk '/=> \/usr\/lib\//{print $3}' | while read -r lib; do
+            case "$lib" in
+              */libstdc++.*|*/libgcc_s.*|*/libz.*|*/libcrypto.*|*/libssl.*|*/liblzma.*|*/libffi.*|*/libexpat.*|*/libbz2.*) continue ;;
+            esac
+            cp -L "$lib" /out/node-libs/
+          done
           BUILD
+          docker run --rm --read-only --network none -v /tmp/native:/tools:ro -v /tmp/receipt.js:/receipt.js:ro -e LD_LIBRARY_PATH=/tools/node-libs -e ICU_DATA=/tools/icu -e NODE_ICU_DATA=/tools/icu --entrypoint /tools/node trial /receipt.js
