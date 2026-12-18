@@ -2272,6 +2272,9 @@ def driver_roster(user=Depends(auth.current_user)):
         observation = ReadinessObservation(c)
         visible=[]
         for row in rows:
+            # Exclude disabled accounts before morning support, readiness and totals.
+            if user['role'] != 'owner' and not row['active']:
+                continue
             if not unrestricted_owner(user):
                 row['branch_ids']=[bid for bid in row['branch_ids'] if bid in user['branch_ids']]
                 if not row['branch_ids']:continue
