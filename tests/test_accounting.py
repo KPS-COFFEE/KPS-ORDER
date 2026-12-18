@@ -133,3 +133,33 @@ def test_variance_operational_date_review_and_month_snapshot(ops):
     with pytest.raises(Exception):
         with db.tx() as c:c.execute("DELETE FROM accounting_reviews WHERE report_id='ac-report'")
     assert actor('accountant').get('/api/accounting/months/'+mid+'?group=deficits').json()==frozen
+
+
+def test_final_state_requires_exact_duties_settlement_bank_and_day():
+    from app.accounting_statements import closure_state
+    driver=dict(shift_id='D1',balance_approved=True,cash_recorded=True,
+        period_approval_allowed=True,financially_complete=True,
+        bank_matching={'state':'matched'},overall_financially_complete=True)
+    card=dict(expected_driver_count=1,drivers=[driver],pending_drivers=[],
+        operationally_closed=True,financial_ledger_closed=True,ready=True,
+        approved_day={'id':'review'},blockers=[])
+    assert closure_state(card)['final_complete']
+    for patch in [dict(expected_driver_count=2),dict(approved_day=None),dict(ready=False),
+                  dict(pending_drivers=[{'id':'D2'}]),dict(custody_review_pending=True),
+                  dict(financial_ledger_closed=False),dict(operationally_closed=False),
+                  dict(expected_driver_count=2,drivers=[driver,driver]),dict(blockers=['case'])]:
+        state=closure_state({**card,**patch})
+        assert not state['final_complete'] and state['final_completion_percent']<100
+    for flag in ('balance_approved','cash_recorded','financially_complete','period_approval_allowed','overall_financially_complete'):
+        assert not closure_state(dict(card,drivers=[{**driver,flag:False}]))['final_complete']
+    for state in ('unconfigured','undocumented','pending'):
+        assert not closure_state(dict(card,drivers=[dict(driver,bank_matching={'state':state})]))['final_complete']
+
+
+def test_missing_duties_filter_does_not_invent_money():
+    from app.accounting_statements import filter_statement
+    data=dict(rows=[],drivers=[],settlements=[],unfinished=[
+        dict(driver_id='one',shift_no=1670),dict(driver_id='two',shift_no=1690)])
+    result=filter_statement(data,'one')
+    assert result['unfinished']==[data['unfinished'][0]]
+    assert result['rows']==[] and not result['settlements']
