@@ -46,6 +46,15 @@ def test_count_evidence_on_both_manager_cards_during_concurrent_shift_update(cen
         for leg in legs:
             card = card_for(leg)
             assert not card['ready']
+            assert not card['final_complete'] and 'driver_records' in card['final_blockers']
+            assert card['expected_driver_count'] > card['total']
+            day=card['day']
+            statement=actor('accountant',leg['brand_id']).get(
+                f'/api/accounting/reports?group=driver_statement&start={day}&end={day}')
+            assert statement.status_code==200,statement.text
+            missing=statement.json()['unfinished']
+            assert any(r['shift_id']==leg['id'] and r['manager_shift_id']==leg['manager_shift_id'] for r in missing)
+            assert not any(r['shift_id'] in {x['id'] for x in legs if x['id']!=leg['id']} for r in missing)
             bag, = card['cash_bags']
             assert bag['id'] == bag_id and bag['count_id'] == receipt['count_id']
             assert bag['received_cash_halalas'] == 0 and bag['counted_at'] and bag['counted_by_name']
