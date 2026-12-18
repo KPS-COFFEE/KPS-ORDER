@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event_name == 'pull_request' && 'f036d2194f4e60dd778bfec4695b8fa2ffb1930d' || 'agent/kps-order-emergency-v4' }}
+          ref: agent/kps-order-emergency-v4
           persist-credentials: false
           fetch-depth: 0
       - name: Authenticate scanner and update vulnerability database
