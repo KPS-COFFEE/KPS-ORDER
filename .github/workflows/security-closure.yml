@@ -269,7 +269,7 @@ jobs:
         \ 2>&1\n"
     - name: Focused suites inside the same immutable image
       run: "python -m pip install --require-hashes --only-binary=:all: --target \"$RUNNER_TEMP/security-test-tools\"\
-        \ -r requirements-security-tests.lock\nbash tools/musl_test_tools.sh \"$RUNNER_TEMP/security-test-tools\"\ndocker run --rm --network none --read-only --tmpfs /tmp --mount \"type=bind,src=$RUNNER_TEMP/security-test-tools,dst=/security-test-tools,readonly\" --env PATH=/usr/local/bin:/usr/bin:/bin:/security-test-tools --env PLAYWRIGHT_NODEJS_PATH=/security-test-tools/node --env LD_LIBRARY_PATH=/security-test-tools/node-libs --env PYTHONPATH=/security-test-tools --entrypoint python \"$SECURITY_IMAGE_ID\" -c 'import subprocess; subprocess.run([\"node\",\"--version\"],check=True); from playwright.sync_api import sync_playwright; driver=sync_playwright().start(); driver.stop()'\nchmod 0777 evidence\nmapfile -t suites < <(sed '/^[[:space:]]*#/d;/^[[:space:]]*$/d'\
+        \ -r requirements-security-tests.lock\nbash tools/musl_test_tools.sh \"$RUNNER_TEMP/security-test-tools\"\ndocker run --rm --network none --read-only --tmpfs /tmp --mount \"type=bind,src=$RUNNER_TEMP/security-test-tools,dst=/security-test-tools,readonly\" --env PATH=/usr/local/bin:/usr/bin:/bin:/security-test-tools --env ICU_DATA=/security-test-tools/icu --env NODE_ICU_DATA=/security-test-tools/icu --env PLAYWRIGHT_NODEJS_PATH=/security-test-tools/node --env LD_LIBRARY_PATH=/security-test-tools/node-libs --env PYTHONPATH=/security-test-tools --entrypoint python \"$SECURITY_IMAGE_ID\" -c 'import subprocess; subprocess.run([\"node\",\"--version\"],check=True); from playwright.sync_api import sync_playwright; driver=sync_playwright().start(); driver.stop()'\nchmod 0777 evidence\nmapfile -t suites < <(sed '/^[[:space:]]*#/d;/^[[:space:]]*$/d'\
         \ $(python tools/receipt_hotfix_scope.py --output evidence/receipt-hotfix-scope.json))\ndocker run --rm --network host --entrypoint python \\\n  --mount \"\
         type=bind,src=$PWD/ci-safety,dst=/security-safety,readonly\" \\\n  --mount \"type=bind,src=$RUNNER_TEMP/security-test-tools,dst=/security-test-tools,readonly\"\
         \ \\\n  --mount \"type=bind,src=$PWD/tests,dst=/app/tests,readonly\" \\\n  --mount \"type=bind,src=$PWD/docs,dst=/app/docs,readonly\"\
@@ -281,7 +281,7 @@ jobs:
         \ \\\n  --mount \"type=bind,src=$PWD/tools/profile_checkout.py,dst=/app/tools/profile_checkout.py,readonly\"\
         \ \\\n  --mount \"type=bind,src=$PWD/tools/hardening_load.py,dst=/app/tools/hardening_load.py,readonly\"\
         \ \\\n  --mount \"type=bind,src=$(readlink -f \"$(command -v node)\"),dst=/usr/local/bin/node,readonly\"\
-        \ \\\n  --mount \"type=bind,src=$PWD/evidence,dst=/evidence\" \\\n  --env PATH=/usr/local/bin:/usr/bin:/bin:/security-test-tools --env PLAYWRIGHT_NODEJS_PATH=/security-test-tools/node --env LD_LIBRARY_PATH=/security-test-tools/node-libs --env PYTHONPATH=/security-safety:/security-test-tools:/app\
+        \ \\\n  --mount \"type=bind,src=$PWD/evidence,dst=/evidence\" \\\n  --env PATH=/usr/local/bin:/usr/bin:/bin:/security-test-tools --env ICU_DATA=/security-test-tools/icu --env NODE_ICU_DATA=/security-test-tools/icu --env PLAYWRIGHT_NODEJS_PATH=/security-test-tools/node --env LD_LIBRARY_PATH=/security-test-tools/node-libs --env PYTHONPATH=/security-safety:/security-test-tools:/app\
         \ \\\n  --env TEST_DATABASE_URL=\"$TEST_DATABASE_URL\" --env APP_ENV=testing \\\n  --env OTP_PROVIDER=disabled\
         \ --env EMAIL_PROVIDER=disabled \\\n  --env REPORT_WORKER_ENABLED=false --env EMAIL_WORKER_ENABLED=false\
         \ \\\n  --env RECOVERY_POLL_ENABLED=false --env RUNTIME_REVISION=\"$CANDIDATE_SHA\" \\\n  \"$SECURITY_IMAGE_ID\"\
@@ -347,7 +347,7 @@ jobs:
           --mount "type=bind,src=$PWD/tests,dst=/app/tests,readonly" \
           --mount "type=bind,src=$PWD/evidence,dst=/evidence" \
           --mount "type=bind,src=$PWD/evidence/image-browser-screenshots,dst=/app/test-artifacts" \
-          --env PLAYWRIGHT_NODEJS_PATH=/security-test-tools/node --env LD_LIBRARY_PATH=/security-test-tools/node-libs --env PYTHONPATH=/security-safety:/security-browser:/security-test-tools:/app \
+          --env ICU_DATA=/security-test-tools/icu --env NODE_ICU_DATA=/security-test-tools/icu --env PLAYWRIGHT_NODEJS_PATH=/security-test-tools/node --env LD_LIBRARY_PATH=/security-test-tools/node-libs --env PYTHONPATH=/security-safety:/security-browser:/security-test-tools:/app \
           --env TEST_DATABASE_URL="$TEST_DATABASE_URL" --env TEST_BROWSER=1 \
           --env APP_ENV=testing --env RUNTIME_REVISION="$CANDIDATE_SHA" \
           "$SECURITY_IMAGE_ID" -m pytest -q -p exact_image_browser -p no:cacheprovider \
