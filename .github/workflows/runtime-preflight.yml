@@ -1,0 +1,56 @@
+name: Runtime security preflight
+on:
+  schedule:
+    - cron: '23 1 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [agent/kps-order-emergency-v4]
+permissions:
+  contents: read
+concurrency:
+  group: runtime-preflight-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'agent/kps-order-emergency-v4' || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Authenticate scanner and update vulnerability database
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o trivy.tar.gz https://github.com/aquasecurity/trivy/releases/download/v0.76.0/trivy_0.76.0_Linux-64bit.tar.gz
+          echo 'e24b1c51293c1b15e4ba8d45bbc7891ba053f90278ec2698f3562c993e145fe7  trivy.tar.gz' | sha256sum -c -
+          tar -xzf trivy.tar.gz trivy
+          ./trivy image --download-db-only
+      - name: Build candidate, fallback launcher and distinct prior application
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
+          python tools/rollback_prepare_compat.py --repository . --output "$RUNNER_TEMP/prior"
+          docker build --pull --target runtime -t preflight:candidate .
+          docker build --target rollback -t preflight:launcher .
+          docker build --target runtime -t preflight:prior "$RUNNER_TEMP/prior"
+      - name: Scan every image and fail closed
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for target in candidate launcher prior; do
+            id=$(docker image inspect --format '{{.Id}}' "preflight:$target")
+            echo "### $target $id" >> "$GITHUB_STEP_SUMMARY"
+            if ./trivy image --image-src docker --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 --format json --output "$target.json" "$id"; then
+              echo "Passed" >> "$GITHUB_STEP_SUMMARY"
+            else
+              failed=1
+              echo "::error::Security preflight failed for $target"
+            fi
+            jq -e 'any(.Results[]; .Class=="os-pkgs" and .Type=="debian")' "$target.json" >/dev/null
+            jq -r '.Results[].Vulnerabilities[]? | [.Severity,.VulnerabilityID,.PkgName,.InstalledVersion,(.FixedVersion // "pending")] | @tsv' "$target.json" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$failed"
