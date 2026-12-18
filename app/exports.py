@@ -65,13 +65,14 @@ FLEET_WORK_TABLES = ('fleet_mission_staff','fleet_mission_cars','fleet_supply_ro
 INTERVIEW_TABLES = ('interview_panels', 'interview_rooms', 'interview_responses', 'interview_exams')
 TABLES += FLEET_WORK_TABLES + INTERVIEW_TABLES
 TABLES += ('delivery_vehicle_cases','delivery_vehicle_decisions','delivery_vehicle_reviewers')
+TABLES += ('accounting_terminal_evidence',)
 SHARED_PHYSICAL_TABLES = {'manager_day_splits','driver_cash_bags','driver_cash_bag_counts','manager_vault_closures','shared_driver_closure_declarations','shared_driver_closure_returns','shared_driver_closure_receipts','shared_driver_closure_allocations',
                           'shared_manager_closure_declarations','shared_manager_closure_returns','shared_manager_closure_receipts','shared_manager_closure_allocations'}
 # Combined physical actuals cannot be split into invented brand amounts in a brand export.
 # Full private archives retain the whole immutable declaration and its provenance.
 # Global bank statement originals can span sellers; private full archives retain them.
 SHARED_BANK_TABLES = {'bank_reconciliation_bank_lines'}
-AUTH_TABLES = {"delivery_vehicle_reviewers"} | set(FLEET_WORK_TABLES + INTERVIEW_TABLES) | {'driver_duty_cities','manager_notification_subscriptions','manager_email_notifications','dispatch_impact_quotes'} | TRACKING_PRIVATE_TABLES | SHARED_PHYSICAL_TABLES | SHARED_BANK_TABLES | {'central_manager_handovers', 'central_manager_handover_legs', 'central_workdays', 'central_workday_legs', 'delivery_tracking_links', 'staff_brand_memberships', 'driver_brand_dedications', 'branch_checkout_sessions', 'branch_payment_webhooks', 'branch_refund_reconciliation', 'sessions', 'owner_phone_challenges', 'otp_challenges', 'rate_limits', 'idempotency_keys',
+AUTH_TABLES = {"delivery_vehicle_reviewers", "accounting_terminal_evidence"} | set(FLEET_WORK_TABLES + INTERVIEW_TABLES) | {'driver_duty_cities','manager_notification_subscriptions','manager_email_notifications','dispatch_impact_quotes'} | TRACKING_PRIVATE_TABLES | SHARED_PHYSICAL_TABLES | SHARED_BANK_TABLES | {'central_manager_handovers', 'central_manager_handover_legs', 'central_workdays', 'central_workday_legs', 'delivery_tracking_links', 'staff_brand_memberships', 'driver_brand_dedications', 'branch_checkout_sessions', 'branch_payment_webhooks', 'branch_refund_reconciliation', 'sessions', 'owner_phone_challenges', 'otp_challenges', 'rate_limits', 'idempotency_keys',
                'identity_tokens', 'email_outbox', 'email_webhook_events', 'branch_print_devices', 'staff_geo_access_grants',
                'map_resolution_state', 'map_resolution_clients', 'map_resolution_leases', 'map_resolution_cache'}
 INFRASTRUCTURE_TABLES = {'recovery_events', 'recovery_state', 'recovery_alerts',

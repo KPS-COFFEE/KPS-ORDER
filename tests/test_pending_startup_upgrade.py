@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = json.loads((Path(__file__).with_name('fixtures') / 'startup-baseline-4e4d781.json').read_text())
 IDENTITY = 'baseline-source-identity.json'
 PENDING = frozenset({
+    '20261219_accounting_terminal_evidence.sql',
     '20261217_delivery_vehicle_review.sql',
     '141_interview_panel.sql',
     '142_interview_exam.sql',
@@ -258,7 +259,7 @@ def test_genuine_populated_baseline_upgrade_preserves_history_and_repeated_start
                 assert after_registry == first_registry  # Repeated startup preserves registration timestamps too.
             assert all(r['sha256'] == hashlib.sha256((ROOT / 'migrations' / r['version']).read_bytes()).hexdigest() for r in after_registry)
             assert c.execute('SELECT count(*) AS n FROM orders WHERE discount_halalas<>0').fetchone()['n'] == 0
-            for table in ('branch_checkout_sessions', 'branch_payment_webhooks', 'branch_online_refunds',
+            for table in ('accounting_terminal_evidence', 'branch_checkout_sessions', 'branch_payment_webhooks', 'branch_online_refunds',
                           'branch_refund_reconciliation', 'branch_payment_renewals',
                           'customer_marketing_consents', 'customer_wallets', 'benefit_order_states', 'customer_wallet_entries',
                           'promotion_report_closures', 'complimentary_authorizations', 'complimentary_authorization_revocations', 'driver_support_requests',
