@@ -5,6 +5,53 @@ from datetime import datetime, timedelta, time
 from . import db
 
 
+
+def unfinished_records(c,user,bids,ds,de,driver_id='',manager_id=''):
+    """Unreported duties never contribute invented amounts to a statement."""
+    scope,args=manager_scope(user,bids,[manager_id] if manager_id else None)
+    sql="""WITH visible AS (SELECT m.id,m.shift_no,m.user_id,
+      coalesce(m.reporting_operational_date,m.delivery_operational_date,
+      (m.opened_at AT TIME ZONE 'Asia/Riyadh'-interval '4 hours')::date) AS day """+scope+""")
+      SELECT m.day,m.id manager_shift_id,m.shift_no manager_no,s.id shift_id,
+      s.shift_no,s.user_id driver_id,d.display_name driver,s.status,
+      (SELECT count(DISTINCT t.order_id) FROM driver_tasks t JOIN orders o ON o.id=t.order_id
+       WHERE t.shift_id=s.id AND t.status='delivered' AND o.brand_id=s.brand_id
+       AND o.test_void IS NULL) completed_orders
+      FROM visible m JOIN shifts s ON s.manager_shift_id=m.id JOIN users d ON d.id=s.user_id
+      WHERE m.day BETWEEN %s AND %s AND s.brand_id=%s AND s.kind='driver'
+      AND s.branch_ids ?| %s AND (%s OR s.branch_ids <@ %s::jsonb)
+      AND NOT EXISTS (SELECT 1 FROM closure_reports r WHERE r.shift_id=s.id AND r.kind='driver' AND r.brand_id=s.brand_id)"""
+    args.extend([ds,de,user['brand_id'],bids,user['role']=='owner' and not user.get('home_brand_id'),db.json(user.get('branch_ids',[]))])
+    if driver_id:
+        sql+=' AND s.user_id=%s'
+        args.append(driver_id)
+    return c.execute(sql+' ORDER BY m.day,s.shift_no',args).fetchall()
+
+
+def closure_state(card):
+    """Financial finality is derived, never written over historical approvals."""
+    drivers=card['drivers']
+    expected=card['expected_driver_count']
+    missing=max(0,expected-len(drivers))
+    blockers=[]
+    if not card['operationally_closed']:blockers.append('operations')
+    if missing or card['pending_drivers'] or len({d['shift_id'] for d in drivers})!=expected or len(drivers)!=expected:
+        blockers.append('driver_records')
+    if not card['financial_ledger_closed']:blockers.append('manager_ledger')
+    if not expected: blockers.append('no_drivers')
+    for key,flag in [('balance','balance_approved'),('cash','cash_recorded'),
+                     ('review','period_approval_allowed'),('settlement','financially_complete')]:
+        if any(not d.get(flag) for d in drivers):blockers.append(key)
+    if card.get('custody_review_pending'):blockers.append('custody')
+    if not card.get('approved_day'):blockers.append('day_review')
+    if card.get('blockers') or not card.get('ready'):blockers.append('requirements')
+    bank=sum((d.get('bank_matching') or {}).get('state') not in ('matched','no_card_operations') for d in drivers)
+    if bank:blockers.append('bank')
+    if any(not d.get('overall_financially_complete') for d in drivers):blockers.append('evidence')
+    return dict(final_complete=not blockers,final_blockers=blockers,bank_pending_count=bank,
+                financial_completion_percent=100 if not blockers else min(99,100*sum(bool(d.get('overall_financially_complete')) for d in drivers)//max(1,expected)))
+
+
 def filter_statement(data, driver_ids='', variance='all'):
     """Filter an authorized statement without netting drivers or changing its source."""
     selected = {value.strip() for value in driver_ids.split(',') if value.strip()}
@@ -31,6 +78,7 @@ def filter_statement(data, driver_ids='', variance='all'):
                   applied_filters={'driver_ids': sorted(selected), 'variance': variance})
     for key in ('settlements', 'adjustment_history', 'incidents'):
         result[key] = [row for row in data.get(key, []) if (str(row['driver_id']), str(row['day'])) in pairs]
+    result['unfinished']=[row for row in data.get('unfinished',[]) if not selected or row['driver_id'] in selected]
     report_ids = {row['id'] for row in result['settlements']}
     result['deadline_extensions'] = [row for row in data.get('deadline_extensions', []) if row['entity_id'] in report_ids]
     return result
@@ -213,7 +261,7 @@ def statement(c,user,ds,de,bids,bs,driver_id='',lang='ar',manager_shift_id=''):
     for identifier,name in names.items():
         entries=[r for r in output if r['driver_id']==identifier]
         summaries.append(dict(driver_id=identifier,driver=name,**{k:sum(r[k] for r in entries) for k in money}))
-    return safe(dict(group='driver_statement',rows=output,drivers=summaries,settlements=details,adjustment_history=audit,deadline_extensions=deadline_extensions,**custody,
+    return safe(dict(group='driver_statement',unfinished=unfinished_records(c,user,bids,ds,de,driver_id,manager_shift_id),rows=output,drivers=summaries,settlements=details,adjustment_history=audit,deadline_extensions=deadline_extensions,**custody,
         incidents=incidents,branches=bs,period={'start':ds,'end':de,'timezone':'Asia/Riyadh'},generated_at=datetime.now(TZ),
         definitions=('Each delivered order counts once. Balance papers and physical cash are approved independently. Waiting cash is not a shortage. Cash and card differences remain separate. Notes never settle money or assign employee liability. Independent documented treatments preserve outstanding receivables and payables until actual recovery or payment. Incident values show recorded amounts and responsibility, without payroll deductions. This is closure cash and recorded-card review only; recorded card collection does not establish receipt at the bank. Bank matching remains a separate evidence scope.' if en else
         'كل طلب مسلّم يُعد مرة واحدة. اعتماد ورقة الموازنة مستقل عن استلام الكاش. النقد المنتظر ليس عجزًا. فرق الكاش مستقل عن فرق الشبكة. الملاحظة لا تسوي المبلغ ولا تحمل الموظف مسؤولية. المعالجة المستقلة الموثقة تبقي المستحقات ظاهرة حتى التحصيل أو الرد الفعلي. قيم المخالفات مبالغ مسجلة مع حالة المسؤولية ولا تنشئ خصمًا من الراتب. نطاق هذا الكشف مراجعة الكاش والشبكة المسجلة فقط؛ تحصيل الشبكة المسجل لا يثبت وصوله للبنك، ومطابقة البنك نطاق مستقل بالأدلة.')))
@@ -322,11 +370,11 @@ def manager_cards(c,user,bids,manager_shift_ids=None,*,page_size=None,offset=0):
         tickets=cash_correction_requests(c,user,r['id']) if actions_available else []
         may_request=can_request_cash_correction(c,user,r['id']) if actions_available else False
         deadline['can_extend']=deadline['can_extend'] and actions_available
-        group['drivers'].append(dict(id=r['id'],shift_id=r['shift_id'],completed_orders=(r['snapshot'].get('summary') or {}).get('completed_orders',0),user_id=r['user_id'],driver_name=r['driver_name'],day=r['day'],history=history,variance_pending=variance_pending,variance_confirmation=confirmation,cash_correction_requests=tickets,can_request_cash_correction=may_request,accounting_actions_available=actions_available,**v,**deadline))
+        group['drivers'].append(dict(id=r['id'],shift_id=r['shift_id'],shift_no=r['shift_no'],completed_orders=(r['snapshot'].get('summary') or {}).get('completed_orders',0),user_id=r['user_id'],driver_name=r['driver_name'],day=r['day'],history=history,variance_pending=variance_pending,variance_confirmation=confirmation,cash_correction_requests=tickets,can_request_cash_correction=may_request,accounting_actions_available=actions_available,**v,**deadline))
     # Show the precise missing driver record and its owner, rather than an
     # unexplained disabled day-approval button. Match by manager id, never clock date.
     children=defaultdict(list)
-    for child in c.execute("""SELECT s.id,s.manager_shift_id,s.status,(to_jsonb(s)->>'staffing_ended_at')::timestamptz staffing_ended_at,
+    for child in c.execute("""SELECT s.id,s.shift_no,s.manager_shift_id,s.status,(to_jsonb(s)->>'staffing_ended_at')::timestamptz staffing_ended_at,
       s.branch_ids,s.delivery_window_snapshot,s.scheduled_end_at,s.closed_at shift_closed_at,u.display_name driver_name
       FROM shifts s JOIN users u ON u.id=s.user_id WHERE s.kind='driver' AND s.brand_id=%s
       AND s.manager_shift_id=ANY(%s) ORDER BY s.opened_at,s.id""",(user['brand_id'],list(groups))).fetchall():
@@ -401,7 +449,7 @@ def manager_cards(c,user,bids,manager_shift_ids=None,*,page_size=None,offset=0):
         group['completion_scope']='accounting_review'
         group['financial_completion_scope']='closure_cash_and_recorded_card'
         group['bank_settlement_included']=False
-        group['financial_completion_percent']=int(100*group['completed']/group['total']) if group['total'] else 0
+        group.update(closure_state(group))
         pending=[r for r in group['drivers'] if r['stage']!='cash_received' or not r['period_approval_allowed']]
         reported_shift_ids={r['shift_id'] for r in group['drivers']}
         pending_children=[r for r in group['pending_drivers'] if r['id'] not in reported_shift_ids]
