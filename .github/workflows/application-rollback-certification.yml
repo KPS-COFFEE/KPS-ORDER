@@ -87,6 +87,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --require-hashes --only-binary=:all: --target "$RUNNER_TEMP/rollback-test-tools" -r requirements-security-tests.lock
+          bash tools/musl_test_tools.sh "$RUNNER_TEMP/rollback-test-tools"
           # The prior writer retains its original full-coverage admission policy.
           # Certify that policy with its exact baseline witness; current-image
           # acceptance separately certifies the new intersection policy.

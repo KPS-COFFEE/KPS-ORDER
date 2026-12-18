@@ -217,3 +217,37 @@
 #accounting-work-inbox .ac-work-list { max-height: 16rem; overflow: auto; padding-inline-start: 1.5rem; }
 #accounting-work-inbox button { margin: .2rem; }
 .ac-manager-card summary .ac-next-action { grid-column: 1 / -1; margin: 0; }
+
+/* Closure workspace */
+.accounting .cc-panel{padding:clamp(12px,2vw,24px);margin-block:12px 20px;background:#f2f7f5;color:#163c35;border:1px solid #c6dbd4;border-radius:18px}
+.accounting .cc-panel h2,.accounting .cc-panel p{color:#163c35;margin:0 0 12px;line-height:1.65}
+.accounting .cc-tiles,.accounting .cc-steps{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr))}
+.accounting .cc-tiles button{display:flex;flex-direction:column;align-items:start;gap:4px;background:white;color:#123c35;border:1px solid #cbddd7;min-height:84px;padding:12px;border-radius:12px;text-align:start;white-space:normal}
+.accounting .cc-tiles b{font-size:1.42rem;font-variant-numeric:tabular-nums}
+.accounting .cc-tiles button[data-cc-tag=late]{color:#9a3022}
+.accounting .cc-tiles button[aria-pressed=true]{background:#124e42;color:white;border-color:#124e42}
+.accounting .cc-tiles button:focus-visible{outline:3px solid #ab5c0a;outline-offset:2px}
+.accounting .cc-steps{margin-block:16px}
+.accounting .cc-steps span{display:grid;gap:6px;background:#edf4f1;color:#143e33;border-radius:10px;padding:12px}
+.accounting .cc-steps bdi{font-weight:750;direction:ltr;text-align:start}
+.accounting .cc-record{display:flex;align-items:center;flex-wrap:wrap;gap:12px;justify-content:space-between;padding:12px 0;border-top:1px solid #c6dbd4}
+@media(max-width:600px){.accounting .cc-tiles,.accounting .cc-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.accounting .cc-record button{width:100%}}
+.accounting .ac-manager-card .ac-driver-heading>strong small{line-height:1.35;margin-top:3px}
+.accounting .cc-history{max-height:19rem;overflow:auto;padding:8px}
+.accounting .cc-history button{margin:4px;white-space:normal}
+.accounting .cc-history h3{color:#163c35}
+.accounting .cc-tiles{margin-top:12px}
+.accounting:has(.cc-next) #ac-description,.accounting .ac-manager-card .ac-table:has(tbody:empty){display:none}
+.accounting .cc-next{background:#12493f;color:white;border-radius:14px;padding:16px;line-height:1.6;margin-bottom:12px}
+.accounting .cc-next .ac-next-action,.accounting .cc-next strong{background:none;border:none;color:white;padding:0}
+.accounting .cc-next .ac-next-action{margin:8px 0 12px}
+.accounting .cc-next button{background:#fff4db;color:#113b33;font-weight:750;border:0;border-radius:10px;padding:10px 18px;min-height:44px}
+.accounting [data-manager-card]{scroll-margin-block-start:90px}
+@media(max-width:600px){
+.accounting:has(.cc-panel) .ac-tabs{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.accounting:has(.cc-panel) .ac-tabs .ac-section-card{padding:5px;min-height:48px;text-align:center;justify-content:center}
+.accounting:has(.cc-panel) .ac-section-card:after{display:none}
+.accounting .cc-tiles button{flex-direction:row;align-items:center;padding:8px;min-height:54px;gap:8px;font-size:.85rem}
+.accounting .cc-next button{width:100%}
+.accounting .cc-panel h2{font-size:1.2rem}
+}

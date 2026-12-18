@@ -139,6 +139,8 @@ def render(data,format,lang):
         meta+=' | '+str(data.get('applied_filters',{}).get('variance','all'))
     definitions=data['definitions']
     if data['group']=='driver_statement':
+        if data.get('unfinished'):
+            definitions += (' شفتات خارج الإجمالي بانتظار التقرير ' if lang=='ar' else ' Shifts excluded pending reports ') + str(len(data['unfinished']))
         # Present the scope for old frozen statements too, preserving their data.
         marker='مطابقة البنك نطاق مستقل بالأدلة.' if lang=='ar' else 'Bank matching remains a separate evidence scope.'
         if marker not in definitions:

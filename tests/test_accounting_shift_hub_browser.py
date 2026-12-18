@@ -33,6 +33,15 @@ def test_manager_period_cards_bind_bags_and_actions_to_exact_shift(width):
         }''')
         morning = page.locator('[data-manager-card="morning-manager"]')
         evening = page.locator('[data-manager-card="evening-manager"]')
+        expect(page.locator(".cc-tiles button")).to_have_count(8)
+        page.locator("[data-cc-tag=bags]").click()
+        expect(morning).to_be_hidden()
+        expect(evening).to_be_visible()
+        page.locator("[data-cc-next]").click()
+        expect(morning).to_have_attribute("open","")
+        assert page.evaluate("window.writes.length") == 0
+        morning.locator("> summary").click()
+        expect(morning).to_be_visible()
         assert not morning.get_attribute('open')
         assert page.locator('.ac-workspace-help').get_attribute('open') is None
         page.locator('[data-manager-search]').fill('evening-manager')

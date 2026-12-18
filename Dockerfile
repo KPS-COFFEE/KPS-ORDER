@@ -1,25 +1,7 @@
-# All OS inputs are Debian 13; no Bookworm/Sid packages are mixed.
-FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:8c563c1fb5e120606f0d85733049775faed6192e2bd2223ef283a5393eec22b9 AS runtime-base
-FROM python:3.12.15-slim-trixie@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1 AS python-base
-
-FROM python-base AS openssl-build
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends build-essential perl curl patch gnupg ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-COPY tools/build_runtime_openssl.sh /tmp/build_runtime_openssl.sh
-RUN sh /tmp/build_runtime_openssl.sh
-
-FROM python-base AS build
-
+FROM python:3.12-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS build
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PORT=10000
 WORKDIR /app
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends fonts-dejavu-core libstdc++6 zlib1g libc6 \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge '2.41-12+deb13u6' \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge '1:1.3.dfsg+really1.3.1-1+deb13u1' \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 10001 kpsorder \
-    && useradd --uid 10001 --gid kpsorder --no-create-home kpsorder
+RUN apk --no-cache upgrade && apk add --no-cache font-dejavu libstdc++ tzdata && addgroup -g 10001 kpsorder && adduser -D -H -u 10001 -G kpsorder kpsorder
 COPY requirements.lock ./requirements.lock
 RUN python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.lock \
     && python -m pip uninstall --yes pip \
@@ -35,41 +17,64 @@ COPY --chown=kpsorder:kpsorder tools/central_activation_preflight.py tools/produ
 COPY --chown=kpsorder:kpsorder tools/enbishan_workbook.py ./tools/enbishan_workbook.py
 COPY --chown=kpsorder:kpsorder tools/windows-print-bridge/ ./tools/windows-print-bridge/
 
-COPY --from=openssl-build /openssl-runtime/usr/local/ /usr/local/
-ENV LD_LIBRARY_PATH=/usr/local/lib
-RUN python -c "import ssl; assert ssl.OPENSSL_VERSION_NUMBER == 0x30500090, ssl.OPENSSL_VERSION"
-COPY --from=runtime-base / /runtime-root/
-COPY --from=openssl-build /openssl-runtime/etc/ssl/openssl.cnf /runtime-root/etc/ssl/openssl.cnf
-COPY tools/security_runtime_root.py /tmp/security_runtime_root.py
-COPY tools/container_entrypoint.py /tmp/container_entrypoint.py
+
+COPY tools/container_entrypoint.py /usr/local/bin/kps-order-start.py
+RUN mkdir -p /rootfs/etc /rootfs/usr/local/share/kps && cp -a /etc/apk /rootfs/etc/ && \
+    apk --root /rootfs --initdb --no-cache --no-scripts add musl alpine-release ca-certificates-bundle tzdata libstdc++ libgcc libssl3 libcrypto3 zlib libffi libbz2 xz-libs libexpat && \
+    cp -a /usr/local/. /rootfs/usr/local/ && cp /etc/passwd /etc/group /rootfs/etc/ && \
+    rm -f /rootfs/usr/local/lib/python3.12/lib-dynload/_sqlite3*.so && rm -f /rootfs/usr/local/lib/python3.12/lib-dynload/_curses*.so && rm -f /rootfs/usr/local/lib/python3.12/lib-dynload/readline*.so && rm -f /rootfs/usr/local/lib/python3.12/lib-dynload/_uuid*.so && rm -f /rootfs/usr/local/lib/python3.12/lib-dynload/_tkinter*.so && \
+    mkdir -p /rootfs/tmp && chmod 1777 /rootfs/tmp && \
+    mkdir -p /rootfs/usr/share/fonts/truetype/dejavu && find /usr/share/fonts -name 'DejaVu*.ttf' -exec cp {} /rootfs/usr/share/fonts/truetype/dejavu/ \;
 FROM build AS candidate-build
-RUN python /tmp/security_runtime_root.py
+RUN test ! -e /rootfs/bin/sh
+RUN python - <<'PY'
+import pathlib, ssl, json
+root=pathlib.Path('/rootfs')
+packages=[]
+for block in (root/'lib/apk/db/installed').read_text().strip().split('\n\n'):
+    data=dict(line.split(':',1) for line in block.splitlines() if line.startswith(('P:', 'V:')))
+    packages.append({'package':data['P'],'version':data['V']})
+assert {'musl','libssl3','libcrypto3'} <= {p["package"] for p in packages}
+for p in root.rglob('*'):
+    if not p.is_symlink() and p.is_file():
+        p.chmod(p.stat().st_mode & ~0o6000)
+manifest=dict(suite='alpine3.24',python='3.12',openssl=ssl.OPENSSL_VERSION,rollback_shell=(root/'bin/sh').is_symlink(),complete_packages=packages)
+(root/'usr/local/share/kps/runtime-packages.json').write_text(json.dumps(manifest))
+PY
 
 FROM build AS rollback-build
-RUN KPS_RUNTIME_SHELL=1 python /tmp/security_runtime_root.py
+RUN apk --root /rootfs --no-cache --no-scripts add busybox-binsh && test -L /rootfs/bin/sh && test -x /rootfs/bin/busybox
+RUN python - <<'PY'
+import pathlib, ssl, json
+root=pathlib.Path('/rootfs')
+packages=[]
+for block in (root/'lib/apk/db/installed').read_text().strip().split('\n\n'):
+    data=dict(line.split(':',1) for line in block.splitlines() if line.startswith(('P:', 'V:')))
+    packages.append({'package':data['P'],'version':data['V']})
+assert {'musl','libssl3','libcrypto3'} <= {p["package"] for p in packages}
+for p in root.rglob('*'):
+    if not p.is_symlink() and p.is_file():
+        p.chmod(p.stat().st_mode & ~0o6000)
+manifest=dict(suite='alpine3.24',python='3.12',openssl=ssl.OPENSSL_VERSION,rollback_shell=(root/'bin/sh').is_symlink(),complete_packages=packages)
+(root/'usr/local/share/kps/runtime-packages.json').write_text(json.dumps(manifest))
+PY
 
-# Launcher fallback only: same application bytes with the original shell command.
-# This target does not certify rollback to a prior application release.
-FROM runtime-base AS rollback
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 \
-    PATH=/usr/local/bin:/usr/bin:/bin LD_LIBRARY_PATH=/usr/local/lib
-WORKDIR /app
-COPY --from=rollback-build /runtime-root/ /
+FROM scratch AS rollback
+COPY --from=rollback-build /rootfs/ /
 COPY --from=build --chown=10001:10001 /app/ /app/
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 PATH=/usr/local/bin:/usr/bin:/bin
+WORKDIR /app
 USER 10001:10001
-RUN ["/usr/local/bin/python", "-c", "import ssl, hashlib; assert ssl.OPENSSL_VERSION_NUMBER == 0x30500090; assert ssl.create_default_context().cert_store_stats()['x509_ca'] > 0; assert hashlib.sha256(b'kps').digest()"]
+RUN ["/usr/local/bin/python", "-c", "import ssl,fastapi,psycopg,PIL,cryptography,uvloop,reportlab,zoneinfo; assert ssl.create_default_context().cert_store_stats()['x509_ca']>0; zoneinfo.ZoneInfo('Asia/Riyadh')"]
 EXPOSE 10000
-ENTRYPOINT []
 CMD ["/bin/sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000} --workers 2 --timeout-keep-alive 15"]
 
-FROM runtime-base AS runtime
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 \
-    PATH=/usr/local/bin:/usr/bin:/bin LD_LIBRARY_PATH=/usr/local/lib
-WORKDIR /app
-COPY --from=candidate-build /runtime-root/ /
+FROM scratch AS runtime
+COPY --from=candidate-build /rootfs/ /
 COPY --from=build --chown=10001:10001 /app/ /app/
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 PATH=/usr/local/bin:/usr/bin:/bin
+WORKDIR /app
 USER 10001:10001
-RUN ["/usr/local/bin/python", "-c", "import ssl, hashlib; assert ssl.OPENSSL_VERSION_NUMBER == 0x30500090; assert ssl.create_default_context().cert_store_stats()['x509_ca'] > 0; assert hashlib.sha256(b'kps').digest()"]
+RUN ["/usr/local/bin/python", "-c", "import ssl,fastapi,psycopg,PIL,cryptography,uvloop,reportlab,zoneinfo; assert ssl.create_default_context().cert_store_stats()['x509_ca']>0; zoneinfo.ZoneInfo('Asia/Riyadh')"]
 EXPOSE 10000
-ENTRYPOINT []
 CMD ["/usr/local/bin/python", "/usr/local/bin/kps-order-start.py"]
