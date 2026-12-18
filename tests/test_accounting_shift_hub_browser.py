@@ -37,7 +37,10 @@ def test_manager_period_cards_bind_bags_and_actions_to_exact_shift(width):
         page.locator("[data-cc-tag=bags]").click()
         expect(morning).to_be_hidden()
         expect(evening).to_be_visible()
-        page.locator("[data-cc-tag=bags]").click()
+        page.locator("[data-cc-next]").click()
+        expect(morning).to_have_attribute("open","")
+        assert page.evaluate("window.writes.length") == 0
+        morning.locator("> summary").click()
         expect(morning).to_be_visible()
         assert not morning.get_attribute('open')
         assert page.locator('.ac-workspace-help').get_attribute('open') is None
