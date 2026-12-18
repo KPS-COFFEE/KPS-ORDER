@@ -339,8 +339,13 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
   }
   function closeCenter(cards){
     const tags=[['open','غير مكتمل','Incomplete'],['late','متأخر','Overdue'],['handover','عند التشغيل','Operations'],['bags','جرد الأكياس','Bag counts'],['allocate','الإسناد','Allocation'],['variance','فروق وذمم','Variances and dues'],['bank','البنك','Bank'],['done','مكتمل نهائيًا','Fully settled']];
-    return `<section class="cc-panel"><h2>${text('مركز الإقفال والمطابقة','Closure and reconciliation')}</h2>
-      <p>${text('عدد شفتات المدير في هذه الصفحة لكل إجراء. قد يظهر الشفت في أكثر من بند. اضغط للتصفية ومرة أخرى لإلغائها.','Manager shifts on this page by task. Categories overlap. Select again to clear.')}</p>
+    const pending=cards.filter(c=>!c.final_complete&&c.operationally_closed!==false)
+      .sort((a,b)=>Number(!!b.overdue)-Number(!!a.overdue)||String(a.day).localeCompare(String(b.day)));
+    const next=pending.find(c=>!workTags(c).includes('handover'))||pending[0];
+    return `<section class="cc-panel"><h2>${text('المطلوب الآن','Tasks at a glance')}</h2>
+      ${next?`<div class="cc-next"><strong>${esc(next.manager_name)} · ${next.period==='morning'?text('صباحي','Morning'):text('مسائي','Evening')} · <bdi>${esc(next.day)}</bdi></strong>
+      ${managerCardNext(next)}<button type="button" data-cc-next="${esc(next.id)}">${text('فتح الشفت','Open shift')}</button></div>`:''}
+      <p>${text('شفتات هذه الصفحة حسب الإجراء. اضغط البطاقة للتصفية.','Shifts on this page by task. Select a card to filter.')}</p>
       <button type="button" class="ac-secondary" aria-expanded="false" data-cc-history>${text('المراجعات والذمم المعلقة لكل الفترات','Review and balance backlog • all dates')}</button>
       <div class="cc-history" data-cc-list hidden></div>
       <div class="cc-tiles">${tags.map(([key,ar,en])=>`<button type="button" aria-pressed="false" data-cc-tag="${key}"><b>${cards.filter(c=>workTags(c).includes(key)).length}</b><span>${text(ar,en)}</span></button>`).join('')}</div></section>`;
@@ -378,6 +383,15 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
   }
   function bindCenter(cards){
     bindHistory();
+    host.querySelectorAll('[data-cc-next]').forEach(button=>button.onclick=()=>{
+      const card=Array.from(host.querySelectorAll('[data-manager-card]')).find(el=>el.dataset.managerCard===button.dataset.ccNext);
+      if(!card)return;
+      host.querySelectorAll('[data-cc-tag]').forEach(el=>el.setAttribute('aria-pressed','false'));
+      host.querySelector('[data-manager-search]').value='';
+      const status=host.querySelector('[data-manager-status]');
+      status.value='all';status.dispatchEvent(new Event('change'));
+      card.open=true;card.querySelector('summary').focus({preventScroll:true});card.scrollIntoView({block:'start'});
+    });
     host.querySelectorAll('[data-cc-tag]').forEach(b=>b.onclick=()=>{
       const on=b.getAttribute('aria-pressed')!=='true';
       host.querySelectorAll('[data-cc-tag]').forEach(el=>el.setAttribute('aria-pressed',String(on&&el===b)));
@@ -406,7 +420,7 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
       for(const element of host.querySelectorAll('[data-manager-card]')){
         const card=cards.find(c=>c.id===element.dataset.managerCard);
         const tag=host.querySelector('[data-cc-tag][aria-pressed="true"]')?.dataset?.ccTag;
-        const show=!!card&&(!tag||workTags(card).includes(tag))&&[card.manager_name,card.day,card.shift_no,...(card.branch_names||[]),...[...(card.drivers||[]),...(card.pending_drivers||[])].flatMap(d=>[d.driver_name,d.shift_no])].join(' ').toLocaleLowerCase().includes(term)&&(state==='all'||(state==='approved'?!!card.approved_day:!card.approved_day));
+        const show=!!card&&(!tag||workTags(card).includes(tag))&&[card.manager_name,card.day,card.shift_no,...(card.branch_names||[]),...[...(card.drivers||[]),...(card.pending_drivers||[])].flatMap(d=>[d.driver_name,d.shift_no])].join(' ').toLocaleLowerCase().includes(term)&&(state==='all'||(state==='approved'?!!card.approved_day:!card.final_complete));
         element.hidden=!show;if(show)visible++;
       }
       host.querySelector('[data-visible-shifts]').textContent=tr('الظاهر: ','Visible: ')+visible+' / '+cards.length;
