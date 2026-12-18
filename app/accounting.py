@@ -585,6 +585,18 @@ def close_month(body:MonthBody,request:Request,user=Depends(auth.require_permiss
         if c.execute("SELECT 1 FROM closure_reports r WHERE r.brand_id=%s AND r.kind='manager' AND r.created_at>=%s AND r.created_at<%s AND r.branch_ids ?| %s AND r.snapshot->'shift'->'submission'->>'operational_approved'='true' AND NOT EXISTS(SELECT 1 FROM manager_financial_matches m WHERE m.report_id=r.id AND m.status='matched') AND NOT EXISTS(SELECT 1 FROM driver_accounting_settlements d WHERE d.report_id=r.id AND d.stage='cash_received' AND d.balance_approved) AND NOT EXISTS(SELECT 1 FROM accounting_daily_closures a WHERE a.manager_shift_id=r.shift_id) LIMIT 1",(user['brand_id'],lo,hi,bids)).fetchone():
             fail('PENDING_MANAGER_MATCHES','ثبّت البنك والكاش لتقفيلات المدير قبل إقفال الشهر.',409)
         from .accounting_statements import source_rows,histories
+        # Validate every duty in the operational period, including those
+        # missing from the financial reports. Do not rewrite old snapshots.
+        if c.execute("""SELECT 1 FROM shifts m
+              JOIN shifts s ON s.manager_shift_id=m.id AND s.kind='driver'
+              WHERE m.brand_id=%s AND m.kind='manager' AND s.branch_ids ?| %s
+              AND coalesce(m.reporting_operational_date,m.delivery_operational_date,
+                  (m.opened_at AT TIME ZONE 'Asia/Riyadh'-interval '4 hours')::date) BETWEEN %s AND %s
+              AND (m.status<>'closed' OR s.status<>'closed' OR
+                NOT EXISTS(SELECT 1 FROM closure_reports r WHERE r.shift_id=s.id AND r.kind='driver' AND r.brand_id=m.brand_id)
+                OR NOT EXISTS(SELECT 1 FROM accounting_daily_closures a WHERE a.manager_shift_id=m.id AND a.brand_id=m.brand_id))
+              LIMIT 1""",(user['brand_id'],bids,ds,de)).fetchone():
+            fail('INCOMPLETE_DAILY_REVIEW','أكمل تقفيلات السائقين واعتماد كل شفت مدير ضمن الشهر.',409)
         driver_reports=source_rows(c,user,bids,ds,de);driver_events=histories(c,user,driver_reports)
         if any(driver_settlement_values(r['snapshot'],driver_events[r['id']][-1] if driver_events[r['id']] else None)['stage']!='cash_received' for r in driver_reports):
             fail('PENDING_SETTLEMENTS','أكمل تسويات السائقين قبل إقفال الشهر.',409)
@@ -596,6 +608,8 @@ def close_month(body:MonthBody,request:Request,user=Depends(auth.require_permiss
             values=reviewed_values(c,report,entries[-1] if entries else None,user=user)
             if not values['period_approval_allowed']:
                 fail('FINANCIAL_TREATMENT_REQUIRED','يلزم إكمال المطابقة أو اعتماد معالجة مستقلة؛ الذمة المتبقية لا تصبح سدادًا.',409)
+            if not values.get('overall_financially_complete'):
+                fail('FINAL_EVIDENCE_PENDING','أكمل تسوية المستحقات وفروق العهدة ومطابقة البنك قبل إقفال الشهر.',409)
         for report in c.execute("SELECT * FROM closure_reports WHERE brand_id=%s AND kind='manager' AND created_at>=%s AND created_at<%s AND branch_ids ?| %s",(user['brand_id'],lo,hi,bids)).fetchall():
             require_verified(report['snapshot'])
             latest=c.execute('SELECT * FROM driver_accounting_settlements WHERE report_id=%s ORDER BY revision DESC LIMIT 1',(report['id'],)).fetchone()
