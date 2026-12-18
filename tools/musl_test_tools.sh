@@ -3,7 +3,7 @@ set -euo pipefail
 target=${1:?test directory}
 mkdir -p "$target"
 docker run --rm -i -v "$target:/out" python:3.12-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 sh -eu <<'BUILD'
-apk add --no-cache build-base cmake py3-pybind11-dev curl nodejs
+apk add --no-cache build-base cmake py3-pybind11-dev curl nodejs icu-data-full
 curl --fail --retry 3 -Lo src.tgz https://files.pythonhosted.org/packages/d9/f2/b781bf6119abe665069777e3c0f154752cf924fe8a55fca027243abbc555/zxing_cpp-2.3.0.tar.gz
 echo '3babedb67a4c15c9de2c2b4c42d70af83a6c85780c1b2d9803ac64c6ae69f14e  src.tgz' | sha256sum -c -
 tar xzf src.tgz
@@ -19,6 +19,9 @@ python -m pip install --target /tmp/native --only-binary=:all: --require-hashes 
 cp -R /tmp/native/. /out/
 mkdir -p /out/node-libs
 cp /usr/bin/node /out/node
+mkdir -p /out/icu
+find /usr/share/icu /usr/lib -name 'icudt*.dat' -exec cp -L {} /out/icu/ \;
+test -s "$(find /out/icu -name 'icudt*.dat' | head -1)"
 ldd /usr/bin/node | awk '/=> \/usr\/lib\//{print $3}' | while read -r lib; do
   case "$lib" in
     */libstdc++.*|*/libgcc_s.*|*/libz.*|*/libcrypto.*|*/libssl.*|*/liblzma.*|*/libffi.*|*/libexpat.*|*/libbz2.*) continue ;;
