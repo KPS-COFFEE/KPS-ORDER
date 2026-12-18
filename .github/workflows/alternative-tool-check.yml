@@ -1,0 +1,32 @@
+name: Isolated alternative runtime
+on:
+  pull_request:
+    branches: [fix/accounting-close-center-20261218]
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Identify affected image builds
+        run: grep -lE 'requirements-security-tests.lock|rollback_prepare_compat.py' .github/workflows/*.yml
+      - name: Build verified barcode test library for musl
+        run: |
+          set -euo pipefail
+          target=$RUNNER_TEMP/musl-tools
+          mkdir -p "$target"
+          docker run --rm -i -v "$target:/out" python:3.12-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 sh -eu <<'BUILD'
+          apk add --no-cache build-base cmake py3-pybind11-dev curl
+          curl --fail --retry 3 -Lo src.tgz https://files.pythonhosted.org/packages/d9/f2/b781bf6119abe665069777e3c0f154752cf924fe8a55fca027243abbc555/zxing_cpp-2.3.0.tar.gz
+          echo '3babedb67a4c15c9de2c2b4c42d70af83a6c85780c1b2d9803ac64c6ae69f14e  src.tgz' | sha256sum -c -
+          tar xzf src.tgz
+          cmake -S zxing_cpp-2.3.0 -B obj -DZXING_DEPENDENCIES=LOCAL -DPython3_EXECUTABLE=/usr/local/bin/python -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
+          cmake --build obj -j 3 --target zxingcpp
+          cp obj/zxingcpp*.so /out/
+          PYTHONPATH=/out python -c 'import zxingcpp; assert zxingcpp.read_barcode'
+          BUILD
