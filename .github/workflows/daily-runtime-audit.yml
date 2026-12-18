@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: agent/kps-order-emergency-v4
+          ref: ${{ github.event_name == 'pull_request' && 'f036d2194f4e60dd778bfec4695b8fa2ffb1930d' || 'agent/kps-order-emergency-v4' }}
           persist-credentials: false
           fetch-depth: 0
       - name: Authenticate scanner and update vulnerability database
@@ -51,7 +51,7 @@ jobs:
               failed=1
               echo "::error::Security preflight failed for $target"
             fi
-            jq -e 'any(.Results[]; .Class=="os-pkgs" and .Type=="debian")' "$target.json" >/dev/null
-            jq -r '.Results[].Vulnerabilities[]? | [.Severity,.VulnerabilityID,.PkgName,.InstalledVersion,(.FixedVersion // "pending")] | @tsv' "$target.json" >> "$GITHUB_STEP_SUMMARY"
+            jq -e 'any(.Results[]; .Class=="os-pkgs" and (.Type=="alpine" or .Type=="debian")) and any(.Results[]; .Type=="python-pkg")' "$target.json" >/dev/null
+            jq -r '.Results[].Vulnerabilities[]? | [.Severity,.VulnerabilityID,.PkgName,.InstalledVersion,(.FixedVersion // "pending")] | @tsv' "$target.json" | tee -a "$GITHUB_STEP_SUMMARY"
           done
           exit "$failed"
