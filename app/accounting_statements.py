@@ -14,7 +14,7 @@ def unfinished_records(c,user,bids,ds,de,driver_id='',manager_id=''):
       (m.opened_at AT TIME ZONE 'Asia/Riyadh'-interval '4 hours')::date) AS day """+scope+""")
       SELECT m.day,m.id manager_shift_id,m.shift_no manager_no,s.id shift_id,
       s.shift_no,s.user_id driver_id,d.display_name driver,s.status,
-      (SELECT count(DISTINCT t.order_id) FROM driver_tasks t JOIN orders o ON o.id=t.order_id
+      (SELECT count(DISTINCT t.order_id) FROM effective_driver_tasks t JOIN orders o ON o.id=t.order_id
        WHERE t.shift_id=s.id AND t.status='delivered' AND o.brand_id=s.brand_id
        AND o.test_void IS NULL) completed_orders
       FROM visible m JOIN shifts s ON s.manager_shift_id=m.id JOIN users d ON d.id=s.user_id
@@ -159,7 +159,9 @@ def statement(c,user,ds,de,bids,bs,driver_id='',lang='ar',manager_shift_id=''):
     if manager_shift_id:
         subjects={r['user_id'] for r in rows}
         cases=[r for r in cases if r['subject_id'] in subjects]
+    unfinished=unfinished_records(c,user,bids,ds,de,driver_id,manager_shift_id)
     names={r['user_id']:r['driver_name'] for r in rows}
+    names.update({r['driver_id']:r['driver'] for r in unfinished})
     names.update({r['subject_id']:r['driver_name'] for r in cases})
     if driver_id and driver_id not in names:
         from .accounting import person
@@ -255,13 +257,18 @@ def statement(c,user,ds,de,bids,bs,driver_id='',lang='ar',manager_shift_id=''):
         item['approval_status']=(('No recorded closure' if en else 'لا توجد تقفيلة مسجلة') if not item['closure_count'] else ('Manager-day approval saved' if en else 'اعتماد يوم المدير محفوظ') if item['approved_closure_count']==item['closure_count'] else ('Some manager days await approval' if en else 'بعض أيام المدير بانتظار الاعتماد') if item['approved_closure_count'] else ('Awaiting manager-day accounting approval' if en else 'بانتظار اعتماد المحاسبة ليوم المدير'))
         if item['closure_count']:
             item['status']=('Review approved — outstanding under follow-up' if en else 'المراجعة معتمدة — مبلغ مستحق تحت المتابعة') if item['outstanding_receivable_halalas'] or item['outstanding_payable_halalas'] else ('Channel difference under review' if en else 'فرق الكاش والشبكة تحت المراجعة') if item['unresolved_channel_count'] else ('Pending balance' if en else 'بانتظار الموازنة') if item['pending_balance'] else ('Pending cash' if en else 'بانتظار الكاش') if item['pending_receipt'] else ('Variance pending confirmation' if en else 'فرق بانتظار تأكيد المحاسب') if item['pending_shortage'] or item['pending_surplus'] else ('Cash and recorded-card review approved' if en else 'مراجعة الكاش والشبكة المسجلة معتمدة')
+    for duty in unfinished:
+        item=daily[duty['driver_id'],duty['day']]
+        item['status']=('Incomplete • pending shift report' if en else 'غير مكتمل • بانتظار تقرير شفت')
+        item['approval_status']=('Pending shift reconciliation' if en else 'بانتظار استكمال الشفتات')
+        item['shift_references']+=(' / ' if item['shift_references'] else '')+'D-'+str(duty['shift_no']).zfill(6)
     output=sorted(daily.values(),key=lambda r:(r['driver'],r['driver_id'],r['day']))
     summaries=[]
     money=('completed_orders','system_total','refund_cash','refund_card','bank','cash_due','cash_received','pending_cash','shortage','surplus','pending_shortage','pending_surplus','violations','traffic','outstanding_receivable_halalas','outstanding_payable_halalas')
     for identifier,name in names.items():
         entries=[r for r in output if r['driver_id']==identifier]
         summaries.append(dict(driver_id=identifier,driver=name,**{k:sum(r[k] for r in entries) for k in money}))
-    return safe(dict(group='driver_statement',unfinished=unfinished_records(c,user,bids,ds,de,driver_id,manager_shift_id),rows=output,drivers=summaries,settlements=details,adjustment_history=audit,deadline_extensions=deadline_extensions,**custody,
+    return safe(dict(group='driver_statement',unfinished=unfinished,rows=output,drivers=summaries,settlements=details,adjustment_history=audit,deadline_extensions=deadline_extensions,**custody,
         incidents=incidents,branches=bs,period={'start':ds,'end':de,'timezone':'Asia/Riyadh'},generated_at=datetime.now(TZ),
         definitions=('Each delivered order counts once. Balance papers and physical cash are approved independently. Waiting cash is not a shortage. Cash and card differences remain separate. Notes never settle money or assign employee liability. Independent documented treatments preserve outstanding receivables and payables until actual recovery or payment. Incident values show recorded amounts and responsibility, without payroll deductions. This is closure cash and recorded-card review only; recorded card collection does not establish receipt at the bank. Bank matching remains a separate evidence scope.' if en else
         'كل طلب مسلّم يُعد مرة واحدة. اعتماد ورقة الموازنة مستقل عن استلام الكاش. النقد المنتظر ليس عجزًا. فرق الكاش مستقل عن فرق الشبكة. الملاحظة لا تسوي المبلغ ولا تحمل الموظف مسؤولية. المعالجة المستقلة الموثقة تبقي المستحقات ظاهرة حتى التحصيل أو الرد الفعلي. قيم المخالفات مبالغ مسجلة مع حالة المسؤولية ولا تنشئ خصمًا من الراتب. نطاق هذا الكشف مراجعة الكاش والشبكة المسجلة فقط؛ تحصيل الشبكة المسجل لا يثبت وصوله للبنك، ومطابقة البنك نطاق مستقل بالأدلة.')))
