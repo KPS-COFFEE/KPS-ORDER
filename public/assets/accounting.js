@@ -249,7 +249,7 @@ window.KPSAccounting={async open(ctx){
     const state=r.variance_pending?'difference':complete?'confirmed':'pending';
     const label=r.financial_state==='review_approved_outstanding'?tr('المراجعة معتمدة — مبلغ مستحق تحت المتابعة','Review approved — outstanding amount under follow-up'):r.variance_pending?tr('فرق تحت المراجعة — يتطلب معالجة موثقة','Difference under review — documented treatment required'):states[r.stage];
     return `<tr data-driver-row="${esc(r.id)}">
-      <td><div class="ac-driver-heading"><strong>${esc(r.driver_name)} ${r.shift_no?'<bdi>D-'+esc(String(r.shift_no).padStart(6,'0'))+'</bdi>':''}<small>${driverTask(r)}</small><small>${text('الطلبات المكتملة: ','Completed orders: ')}${r.completed_orders??'—'}</small></strong><div class="ac-driver-total"><span>${text(complete?'الإجمالي الفعلي':'إجمالي الموازنة',complete?'Actual total':'Balance total')}</span><strong>${esc(money(total))}</strong>${!complete?`<small>${text('بانتظار اكتمال المطابقة','Pending reconciliation')}</small>`:''}</div></div>
+      <td><div class="ac-driver-heading"><strong>${esc(r.driver_name)} ${r.shift_no?'<bdi>D-'+esc(String(r.shift_no).padStart(6,'0'))+'</bdi>':''}<small>${driverTask(r)} · ${text('الطلبات المكتملة: ','Completed orders: ')}${r.completed_orders??'—'}</small></strong><div class="ac-driver-total"><span>${text(complete?'الإجمالي الفعلي':'إجمالي الموازنة',complete?'Actual total':'Balance total')}</span><strong>${esc(money(total))}</strong>${!complete?`<small>${text('بانتظار اكتمال المطابقة','Pending reconciliation')}</small>`:''}</div></div>
         <small class="ac-driver-deadline ${r.overdue?'ac-shortage':''}">${text('آخر موعد: ','Due: ')}${dateTime(r.due_at)} · ${r.overdue?text('متأخر','Overdue'):r.extension?text('ممدد 48 ساعة','Extended 48 hours'):text('ضمن المهلة','Within deadline')}</small>
         ${r.extension?`<small>${text('مدد بواسطة: ','Extended by: ')}${esc(r.extension.actor_name)} · ${esc(r.extension.details.reason)}</small>`:''}</td>
       <td>${esc(money(r.bank_halalas))}<small>${r.balance_approved?text('معتمدة','Approved'):text('بانتظار اعتماد الموازنة','Awaiting balance approval')}</small></td>
@@ -272,45 +272,6 @@ window.KPSAccounting={async open(ctx){
         <div class="ac-settlement-links"><button type="button" class="ac-secondary" data-driver-history="${esc(r.id)}">${text('الأصل والتعديلات','Original and changes')}</button>${r.accounting_actions_available!==false?`<a href="/api/accounting/driver-settlements/${encodeURIComponent(r.id)}/print" target="_blank" rel="noopener">${text('التقفيلة الأصلية','Original closure')}</a>`:''}${editable&&r.can_extend?`<button type="button" class="ac-secondary" data-deadline-extend="${esc(r.id)}">${text('تمديد 48 ساعة','Extend 48 hours')}</button>`:''}</div>
       </td></tr>`;
   }
-  function cashCorrectionTickets(r){
-    const states={pending:tr('بانتظار اعتماد المالك','Awaiting owner approval'),approved:tr('اعتمدها المالك','Approved by owner'),rejected:tr('مرفوضة','Rejected'),stale:tr('تحتاج طلبًا محدثًا','New request required')};
-    return (r.cash_correction_requests||[]).map(t=>`<section class="ac-cash-ticket" data-cash-ticket="${esc(t.id)}"><header><strong><bdi>${esc(t.reference)}</bdi></strong><span>${esc(states[t.status]||t.status)}</span></header><small>${text('رفعها','Requested by')}: ${esc(t.requester_name)} · ${dateTime(t.created_at)}</small><p>${text('الكاش المسجل','Recorded cash')}: <bdi>${esc(money(t.previous_cash_received_halalas))}</bdi> · ${text('المطلوب','Requested')}: <bdi>${esc(money(t.cash_received_halalas))}</bdi></p><p>${text('السبب','Reason')}: ${esc(t.reason)}</p>${t.decision?`<small>${text('قرار المالك','Owner decision')}: ${esc(t.decision.actor_name)} · ${dateTime(t.decision.created_at)} · ${esc(t.decision.reason)}</small>`:''}${t.status==='pending'&&user.role==='owner'&&t.requested_by!==user.id?`<div class="ac-settlement-actions"><button type="button" data-cash-ticket-review="${esc(t.id)}" data-report-id="${esc(r.id)}" data-decision="approve">${text('اعتماد تعديل الكاش','Approve cash correction')}</button><button type="button" class="ac-secondary" data-cash-ticket-review="${esc(t.id)}" data-report-id="${esc(r.id)}" data-decision="reject">${text('رفض الطلب','Reject request')}</button></div>`:''}</section>`).join('');
-  }
-  function dateTime(value){return esc(new Date(value).toLocaleString(lang==='en'?'en-GB':'ar-SA',{timeZone:'Asia/Riyadh',calendar:'gregory',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}));}
-  let managerCardOffset=view.managerCardOffset||0,managerCardFocus=view.managerCardFocus||'';
-  const managerCardOpenIds=new Set(view.managerCardOpenIds||[]);
-  const saveManagerCardView=()=>{Object.assign(view,{managerCardOffset,managerCardFocus,managerCardOpenIds:[...managerCardOpenIds]});};
-  function workTags(c){
-    const bags=c.cash_bags||[], tasks=new Set();
-    if(c.final_complete)return ['done'];
-    if(c.overdue)tasks.add('late');
-    if(bags.some(b=>!b.count_id))tasks.add('bags');
-    if(c.financial_ledger_closed===false||(c.pending_drivers||[]).some(d=>d.responsible==='accounting'))tasks.add('allocate');
-    if(c.review_needed_count||c.custody_review_pending||c.outstanding_receivable_halalas||c.outstanding_payable_halalas)tasks.add('variance');
-    if(c.bank_pending_count)tasks.add('bank');
-    if(!c.operationally_closed||(c.pending_drivers||[]).some(d=>d.responsible==='delivery_manager'))tasks.add('handover');
-    return ['open',...tasks];
-  }
-  function closeCenter(cards){
-    const tags=[['open','غير مكتمل','Incomplete'],['late','متأخر','Overdue'],['handover','عند التشغيل','Operations'],['bags','جرد الأكياس','Bag counts'],['allocate','الإسناد','Allocation'],['variance','فروق وذمم','Variances and dues'],['bank','البنك','Bank'],['done','مكتمل نهائيًا','Fully settled']];
-    return `<section class="cc-panel"><h2>${text('مركز الإقفال والمطابقة','Closure and reconciliation')}</h2>
-      <p>${text('عدد شفتات المدير في هذه الصفحة لكل إجراء. قد يظهر الشفت في أكثر من بند. اضغط للتصفية ومرة أخرى لإلغائها.','Manager shifts on this page by task. Categories overlap. Select again to clear.')}</p>
-      <div class="cc-tiles">${tags.map(([key,ar,en])=>`<button type="button" aria-pressed="false" data-cc-tag="${key}"><b>${cards.filter(c=>workTags(c).includes(key)).length}</b><span>${text(ar,en)}</span></button>`).join('')}</div></section>`;
-  }
-  function workSteps(c){
-    const expected=c.expected_driver_count??c.total;
-    const bags=c.cash_bags||[], list=[
-      [tr('جرد الأكياس','Bag counts'),bags.filter(b=>b.count_id).length,bags.length],
-      [tr('تقارير السائقين','Driver reports'),c.drivers.length,expected],
-      [tr('الموازنة','Balance'),c.balance_completed,expected],
-      [tr('استلام الكاش','Cash received'),c.cash_completed,expected],
-      [tr('تمت التسوية','Settled'),c.drivers.filter(r=>r.overall_financially_complete).length,expected]];
-    const manager=options.can_review&&ctx.openSharedManagerClosure&&c.operationally_closed&&c.financial_ledger_closed===false&&!(c.pending_drivers||[]).length;
-    const bank=options.bank_matching_enabled&&options.can_review&&['owner','admin'].includes(user.role);
-    return `<div class="cc-steps">${list.map(([label,n,total])=>`<span>${esc(label)} <bdi>${total?String(n??0)+' / '+total:'—'}</bdi></span>`).join('')}</div>
-      ${manager?`<button type="button" data-cc-manager="${esc(c.id)}">${text('استكمال إسناد المدير','Complete manager allocation')}</button>`:''}
-      ${c.bank_pending_count?bank?`<button type="button" data-cc-bank="${esc(c.day)}">${text('مطابقة دفعات البنك','Match bank batches')} · ${c.bank_pending_count}</button>`:`<p>${text('مطابقة البنك معلقة. راجع التهيئة والصلاحيات.','Bank evidence pending. Check configuration and access.')}</p>`:''}`;
-  }
   function driverTask(r){
     if(!r.balance_approved)return text('المحاسبة • مراجعة الموازنة','Accounting • balance');
     if(!r.cash_recorded)return text('المحاسبة • توثيق استلام النقد','Accounting • cash receipt');
@@ -319,23 +280,14 @@ window.KPSAccounting={async open(ctx){
     if(!r.overall_financially_complete)return text('بانتظار إثبات المطابقة البنكية','Bank evidence pending');
     return text('اكتملت تسوية السائق','Driver settled');
   }
-  function bindCenter(cards){
-    host.querySelectorAll('[data-cc-tag]').forEach(b=>b.onclick=()=>{
-      const on=b.getAttribute('aria-pressed')!=='true';
-      host.querySelectorAll('[data-cc-tag]').forEach(el=>el.setAttribute('aria-pressed',String(on&&el===b)));
-      const status=host.querySelector('[data-manager-status]');
-      status.value='all'; status.dispatchEvent(new Event('change'));
-    });
-    host.querySelectorAll('[data-cc-bank]').forEach(b=>b.onclick=()=>guarded(()=>window.KPSBankMatching.open({...ctx,start:b.dataset.ccBank,end:b.dataset.ccBank})));
-    host.querySelectorAll('[data-cc-manager]').forEach(b=>b.onclick=()=>guarded(()=>ctx.openSharedManagerClosure(b.dataset.ccManager)));
+  function cashCorrectionTickets(r){
+    const states={pending:tr('بانتظار اعتماد المالك','Awaiting owner approval'),approved:tr('اعتمدها المالك','Approved by owner'),rejected:tr('مرفوضة','Rejected'),stale:tr('تحتاج طلبًا محدثًا','New request required')};
+    return (r.cash_correction_requests||[]).map(t=>`<section class="ac-cash-ticket" data-cash-ticket="${esc(t.id)}"><header><strong><bdi>${esc(t.reference)}</bdi></strong><span>${esc(states[t.status]||t.status)}</span></header><small>${text('رفعها','Requested by')}: ${esc(t.requester_name)} · ${dateTime(t.created_at)}</small><p>${text('الكاش المسجل','Recorded cash')}: <bdi>${esc(money(t.previous_cash_received_halalas))}</bdi> · ${text('المطلوب','Requested')}: <bdi>${esc(money(t.cash_received_halalas))}</bdi></p><p>${text('السبب','Reason')}: ${esc(t.reason)}</p>${t.decision?`<small>${text('قرار المالك','Owner decision')}: ${esc(t.decision.actor_name)} · ${dateTime(t.decision.created_at)} · ${esc(t.decision.reason)}</small>`:''}${t.status==='pending'&&user.role==='owner'&&t.requested_by!==user.id?`<div class="ac-settlement-actions"><button type="button" data-cash-ticket-review="${esc(t.id)}" data-report-id="${esc(r.id)}" data-decision="approve">${text('اعتماد تعديل الكاش','Approve cash correction')}</button><button type="button" class="ac-secondary" data-cash-ticket-review="${esc(t.id)}" data-report-id="${esc(r.id)}" data-decision="reject">${text('رفض الطلب','Reject request')}</button></div>`:''}</section>`).join('');
   }
-  function missingStatements(){
-    const rows=data.unfinished||[];
-    if(!rows.length)return '';
-    return `<section class="cc-panel"><h2>${text('شفتات خارج الإجمالي بانتظار التقرير','Shifts excluded pending reports')} · ${rows.length}</h2>
-      <p>${text('الأرقام المالية أدناه تخص التقارير الصادرة فقط. الشفتات التالية لم تدخل الإجمالي أو تصنيف العجز.','Totals cover issued reports only. These shifts are excluded from amounts and variance filters.')}</p>
-      ${rows.map(r=>`<div class="cc-record"><strong>${esc(r.driver)}</strong><bdi>${esc(r.day)} · D-${esc(String(r.shift_no).padStart(6,'0'))}</bdi><span>${text('طلبات مكتملة','Delivered')} · ${esc(r.completed_orders)}</span><button type="button" data-cc-focus="${esc(r.manager_shift_id)}">${text('فتح شفت المدير','Open manager shift')} ${esc(r.manager_no)}</button></div>`).join('')}</section>`;
-  }
+  function dateTime(value){return esc(new Date(value).toLocaleString(lang==='en'?'en-GB':'ar-SA',{timeZone:'Asia/Riyadh',calendar:'gregory',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}));}
+  let managerCardOffset=view.managerCardOffset||0,managerCardFocus=view.managerCardFocus||'';
+  const managerCardOpenIds=new Set(view.managerCardOpenIds||[]);
+  const saveManagerCardView=()=>{Object.assign(view,{managerCardOffset,managerCardFocus,managerCardOpenIds:[...managerCardOpenIds]});};
   async function loadManagerCards(openId=''){
     const previousCards=[...host.querySelectorAll('[data-manager-card]')];
     if(previousCards.length){for(const card of previousCards){if(card.open)managerCardOpenIds.add(card.dataset.managerCard);else managerCardOpenIds.delete(card.dataset.managerCard);}}
@@ -373,6 +325,74 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
     }
     if(previousCards.length)window.scrollTo({top:position,behavior:'instant'});
     host.querySelectorAll('[data-day-approve]').forEach(b=>b.onclick=()=>modal(tr('اعتماد تقفيلة اليوم','Approve day closure'),`<form class="ac-case-form"><p>${text('يحفظ تقريرًا ثابتًا باسم كل سائق، بالمبالغ والفروقات وسجل التعديلات.','Saves a fixed report per driver with amounts, variances and adjustment history.')}</p><label>${text('ملاحظة الاعتماد','Approval note')}<textarea name="note" required minlength="3" maxlength="2000"></textarea></label><button type="submit">${text('اعتماد وإصدار التقرير','Approve and issue report')}</button></form>`,async fd=>{await mutation('/api/accounting/manager-cards/'+encodeURIComponent(b.dataset.dayApprove)+'/approve-day',{note:fd.get('note')});closeModal();await loadManagerCards(b.dataset.dayApprove);}));
+  }
+  function workTags(c){
+    const bags=c.cash_bags||[], tasks=new Set();
+    if(c.final_complete)return ['done'];
+    if(c.overdue)tasks.add('late');
+    if(bags.some(b=>!b.count_id))tasks.add('bags');
+    if(c.financial_ledger_closed===false||(c.pending_drivers||[]).some(d=>d.responsible==='accounting'))tasks.add('allocate');
+    if(c.review_needed_count||c.custody_review_pending||c.outstanding_receivable_halalas||c.outstanding_payable_halalas)tasks.add('variance');
+    if(c.bank_pending_count)tasks.add('bank');
+    if(c.operationally_closed===false||(c.pending_drivers||[]).some(d=>d.responsible==='delivery_manager'))tasks.add('handover');
+    return ['open',...tasks];
+  }
+  function closeCenter(cards){
+    const tags=[['open','غير مكتمل','Incomplete'],['late','متأخر','Overdue'],['handover','عند التشغيل','Operations'],['bags','جرد الأكياس','Bag counts'],['allocate','الإسناد','Allocation'],['variance','فروق وذمم','Variances and dues'],['bank','البنك','Bank'],['done','مكتمل نهائيًا','Fully settled']];
+    return `<section class="cc-panel"><h2>${text('مركز الإقفال والمطابقة','Closure and reconciliation')}</h2>
+      <p>${text('عدد شفتات المدير في هذه الصفحة لكل إجراء. قد يظهر الشفت في أكثر من بند. اضغط للتصفية ومرة أخرى لإلغائها.','Manager shifts on this page by task. Categories overlap. Select again to clear.')}</p>
+      <button type="button" class="ac-secondary" aria-expanded="false" data-cc-history>${text('المراجعات والذمم المعلقة لكل الفترات','Review and balance backlog • all dates')}</button>
+      <div class="cc-history" data-cc-list hidden></div>
+      <div class="cc-tiles">${tags.map(([key,ar,en])=>`<button type="button" aria-pressed="false" data-cc-tag="${key}"><b>${cards.filter(c=>workTags(c).includes(key)).length}</b><span>${text(ar,en)}</span></button>`).join('')}</div></section>`;
+  }
+  function workSteps(c){
+    const expected=c.expected_driver_count??c.total;
+    const bags=c.cash_bags||[], list=[
+      [tr('جرد الأكياس','Bag counts'),bags.filter(b=>b.count_id).length,bags.length],
+      [tr('تقارير السائقين','Driver reports'),c.drivers.length,expected],
+      [tr('الموازنة','Balance'),c.balance_completed,expected],
+      [tr('استلام الكاش','Cash received'),c.cash_completed,expected],
+      [tr('تمت التسوية','Settled'),c.drivers.filter(r=>r.overall_financially_complete).length,expected]];
+    const manager=options.can_review&&ctx.openSharedManagerClosure&&c.operationally_closed&&c.financial_ledger_closed===false&&!(c.pending_drivers||[]).length&&bags.every(b=>b.count_id);
+    const bank=options.bank_matching_enabled&&options.can_review&&['owner','admin'].includes(user.role);
+    return `<div class="cc-steps">${list.map(([label,n,total])=>`<span>${esc(label)} <bdi>${total?String(n??0)+' / '+total:'—'}</bdi></span>`).join('')}</div>
+      ${manager?`<button type="button" data-cc-manager="${esc(c.id)}">${text('استكمال إسناد المدير','Complete manager allocation')}</button>`:''}
+      ${c.bank_pending_count?bank?`<button type="button" data-cc-bank="${esc(c.day)}">${text('مطابقة دفعات البنك','Match bank batches')} · ${c.bank_pending_count}</button>`:`<p>${text('مطابقة البنك معلقة. راجع التهيئة والصلاحيات.','Bank evidence pending. Check configuration and access.')}</p>`:''}`;
+  }
+  function bindHistory(){
+    const button=host.querySelector('[data-cc-history]');
+    if(!button)return;
+    button.onclick=()=>guarded(async()=>{
+      const area=host.querySelector('[data-cc-list]');
+      if(!area.hidden){area.hidden=true;button.setAttribute('aria-expanded','false');return;}
+      const inbox=await api('/api/accounting/work-inbox');
+      if(!area.isConnected)return;
+      const shifts=inbox.shifts||[], dues=inbox.outstanding||[];
+      const render=(title,rows)=>`<h3>${title} · ${rows.length}</h3>${rows.map(r=>`<button type="button" class="ac-secondary" data-cc-jump="${esc(r.id)}"><bdi>${esc(r.day)}</bdi> · ${esc(r.manager||r.driver)} ${r.shift_no?'#'+esc(r.shift_no):''}</button>`).join('')}`;
+      area.innerHTML=render(text('شفتات تنتظر اعتماد المراجعة','Awaiting review approval'),shifts)+render(text('ذمم قيد المتابعة','Outstanding balances'),dues);
+      area.hidden=false;button.setAttribute('aria-expanded','true');
+      area.querySelectorAll('[data-cc-jump]').forEach(b=>b.onclick=()=>guarded(async()=>{
+        view.openWorkShift=b.dataset.ccJump;await loadDriverSettlements();
+      }));
+    });
+  }
+  function bindCenter(cards){
+    bindHistory();
+    host.querySelectorAll('[data-cc-tag]').forEach(b=>b.onclick=()=>{
+      const on=b.getAttribute('aria-pressed')!=='true';
+      host.querySelectorAll('[data-cc-tag]').forEach(el=>el.setAttribute('aria-pressed',String(on&&el===b)));
+      const status=host.querySelector('[data-manager-status]');
+      status.value='all'; status.dispatchEvent(new Event('change'));
+    });
+    host.querySelectorAll('[data-cc-bank]').forEach(b=>b.onclick=()=>guarded(()=>window.KPSBankMatching.open({...ctx,start:b.dataset.ccBank,end:b.dataset.ccBank})));
+    host.querySelectorAll('[data-cc-manager]').forEach(b=>b.onclick=()=>guarded(()=>ctx.openSharedManagerClosure(b.dataset.ccManager)));
+  }
+  function missingStatements(){
+    const rows=data.unfinished||[];
+    if(!rows.length)return '';
+    return `<section class="cc-panel"><h2>${text('شفتات خارج الإجمالي بانتظار التقرير','Shifts excluded pending reports')} · ${rows.length}</h2>
+      <p>${text('الأرقام المالية أدناه تخص التقارير الصادرة فقط. الشفتات التالية لم تدخل الإجمالي أو تصنيف العجز.','Totals cover issued reports only. These shifts are excluded from amounts and variance filters.')}</p>
+      ${rows.map(r=>`<div class="cc-record"><strong>${esc(r.driver)}</strong><bdi>${esc(r.day)} · D-${esc(String(r.shift_no).padStart(6,'0'))}</bdi><span>${text('طلبات مكتملة','Delivered')} · ${esc(r.completed_orders)}</span><button type="button" data-cc-focus="${esc(r.manager_shift_id)}">${text('فتح شفت المدير','Open manager shift')} ${esc(r.manager_no)}</button></div>`).join('')}</section>`;
   }
   function bindManagerFilters(cards){
     const search=host.querySelector('[data-manager-search]'),status=host.querySelector('[data-manager-status]');
