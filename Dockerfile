@@ -43,7 +43,7 @@ manifest=dict(suite='alpine3.24',python='3.12',openssl=ssl.OPENSSL_VERSION,rollb
 PY
 
 FROM build AS rollback-build
-RUN apk --root /rootfs --no-cache --no-scripts add dash && ln -s dash /rootfs/bin/sh && test -x /rootfs/bin/dash
+RUN apk --root /rootfs --no-cache --no-scripts add busybox-binsh && test -L /rootfs/bin/sh && test -x /rootfs/bin/busybox
 RUN python - <<'PY'
 import pathlib, ssl, json
 root=pathlib.Path('/rootfs')
