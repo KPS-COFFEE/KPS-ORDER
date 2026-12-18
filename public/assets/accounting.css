@@ -232,3 +232,8 @@
 .accounting .cc-steps bdi{font-weight:750;direction:ltr;text-align:start}
 .accounting .cc-record{display:flex;align-items:center;flex-wrap:wrap;gap:12px;justify-content:space-between;padding:12px 0;border-top:1px solid #c6dbd4}
 @media(max-width:600px){.accounting .cc-tiles,.accounting .cc-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.accounting .cc-record button{width:100%}}
+.accounting .ac-manager-card .ac-driver-heading>strong small{line-height:1.35;margin-top:3px}
+.accounting .cc-history{max-height:19rem;overflow:auto;padding:8px}
+.accounting .cc-history button{margin:4px;white-space:normal}
+.accounting .cc-history h3{color:#163c35}
+.accounting .cc-tiles{margin-top:12px}
