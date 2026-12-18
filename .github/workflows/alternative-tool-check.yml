@@ -20,8 +20,8 @@ jobs:
           import ast,pathlib
           source=pathlib.Path('tests/test_receipt_customer_privacy.py')
           test=next(n for n in ast.parse(source.read_text()).body if getattr(n,'name','').startswith('test_browser_receipt'))
-          assert test.body[-1].value.func.attr=='run'
-          exec(compile(ast.Module(body=test.body[:-1], type_ignores=[]),str(source),'exec'),{'__file__':str(source),'Path':pathlib.Path},env:={})
+          call=next(i for i,n in enumerate(test.body) if isinstance(n,ast.Expr) and isinstance(n.value,ast.Call) and getattr(n.value.func,'attr',None)=='run')
+          exec(compile(ast.Module(body=test.body[:call], type_ignores=[]),str(source),'exec'),{'__file__':str(source),'Path':pathlib.Path},env:={})
           pathlib.Path('/tmp/receipt.js').write_text(env['script'])
           PY
           docker build -f runtime/Alternative.Dockerfile -t trial .
@@ -40,4 +40,4 @@ jobs:
             cp -L "$lib" /out/node-libs/
           done
           BUILD
-          docker run --rm --read-only --network none -v /tmp/native:/tools:ro -v /tmp/receipt.js:/receipt.js:ro -e LD_LIBRARY_PATH=/tools/node-libs -e ICU_DATA=/tools/icu -e NODE_ICU_DATA=/tools/icu --entrypoint /tools/node trial /receipt.js
+          docker run --rm --read-only --network none -v /tmp/native:/tools:ro -v /tmp/receipt.js:/receipt.js:ro -e LD_LIBRARY_PATH=/tools/node-libs -e ICU_DATA=/tools/icu -e NODE_ICU_DATA=/tools/icu --entrypoint /tools/node trial -e "$(cat /tmp/receipt.js)"
