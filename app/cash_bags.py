@@ -197,3 +197,53 @@ def vault_close(sid:str,body:VaultClose,request:Request,user=Depends(auth.curren
 
 from .cash_bag_custody import router as custody_router
 router.include_router(custody_router)
+
+
+class LegacyBag(ops.OperationBody):
+    declaration_id:str
+    receipt_id:str
+    branch_id:str
+    reference:str=Field(min_length=5,max_length=200)
+    confirmed:StrictBool
+
+
+@router.post('/workdays/{sid}/legacy-evidence')
+def link_evidence(sid:str,body:LegacyBag,request:Request,user=Depends(auth.current_user)):
+    """Attach a documented vault bag only. Never infer a count from a declaration."""
+    from .shift_reconciliation import meaningful_reason
+    if not accounting(user):raise db.error(403,'ACCOUNTANT_REQUIRED','للمحاسبة المخولة فقط.')
+    with db.tx() as c:
+        days.lock_lanes(c)
+        day,legs=authorize(c,user,sid)
+        def perform():
+            declaration=latest(c,day['id'])
+            receipt=c.execute('SELECT * FROM shared_driver_closure_receipts WHERE declaration_id=%s AND id=%s',
+                              (body.declaration_id,body.receipt_id)).fetchone()
+            if not declaration or declaration['id']!=body.declaration_id or not receipt:
+                raise db.error(409,'BAG_SOURCE_CHANGED','حدّث بيانات الاستلام.')
+            if user['id'] in (receipt['received_by'],day['user_id']) or not all(accounting(p) for p,_ in legs):
+                raise db.error(403,'BAG_INDEPENDENT_REVIEW','يلزم محاسب مستقل مخول للبراندات.')
+            if not body.confirmed or not meaningful_reason(body.reference):
+                raise db.error(422,'BAG_DOCUMENT_REQUIRED','حدد مرجع الكيس الفعلي من مستند الاستلام.')
+            if (not all(s['status']=='submitted' and s['staffing_ended_at'] and
+                        (s.get('submission') or {}).get('shared_declaration_id')==declaration['id'] and
+                        not (s.get('submission') or {}).get('cash_bag_id') for _,s in legs)
+                or not all(t['manager_user_id']==receipt['received_by'] for t in declaration['expected_snapshot'])
+                or body.branch_id not in {b for _,s in legs for b in s['branch_ids']}
+                or c.execute("""SELECT 1 FROM driver_cash_bags WHERE workday_id=%s OR lower(trim(reference))=lower(trim(%s))
+                    UNION ALL SELECT 1 FROM shared_driver_closure_returns WHERE declaration_id=%s
+                    UNION ALL SELECT 1 FROM shared_driver_closure_allocations WHERE declaration_id=%s""",
+                    (day['id'],body.reference,declaration['id'],declaration['id'])).fetchone()):
+                raise db.error(409,'BAG_SOURCE_CHANGED','تحقق من أصل العهدة ونطاق الفرع وعدم تكرار مرجع الكيس.')
+            bid=ops.uid()
+            c.execute("""INSERT INTO driver_cash_bags(id,workday_id,declaration_id,driver_id,branch_id,destination,
+                reference,declared_cash_halalas,declared_card_halalas,recorded_by)
+                VALUES(%s,%s,%s,%s,%s,'manager_vault',%s,%s,%s,%s)""",
+                (bid,day['id'],declaration['id'],day['user_id'],body.branch_id,body.reference,
+                 declaration['cash_halalas']-declaration['retained_halalas'],declaration['card_halalas'],
+                 user['id']))
+            db.audit(c,user['id'],'cash_bag.legacy_evidence_linked','cash_bag',bid,
+                     {**body.model_dump(),'accounting_receipt_recorded':False,'no_money_posted':True})
+            return {'bag_id':bid}
+        return db.idempotent(c,user['id'],request.headers.get('Idempotency-Key',''),
+                             'cash_bag.legacy:'+day['id'],body.model_dump(),perform)

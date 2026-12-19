@@ -514,7 +514,9 @@ def allocate(sid:str,body:Allocation,request:Request,user=Depends(auth.current_u
 
 
 @router.get('/shared-driver-closures')
-def inbox(user=Depends(auth.current_user)):
+def inbox(user=Depends(auth.current_user), audit:bool=False):
+    if audit and (user['role']!='owner' or not auth.has_permission(user,'orders_view')):
+        raise db.error(403,'DRIVER_AUDIT_SCOPE','المراجعة التفصيلية للمالك المخول فقط.')
     if not accounting(user):raise db.error(403,'SHARED_ACCOUNTANT_REQUIRED','المتابعة للمحاسبة فقط.')
     from fastapi import HTTPException
     with db.tx() as c:
@@ -522,6 +524,7 @@ def inbox(user=Depends(auth.current_user)):
         c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
         rows=c.execute("SELECT DISTINCT w.anchor_shift_id FROM central_workdays w JOIN shared_driver_closure_declarations d ON d.workday_id=w.id JOIN shared_driver_closure_receipts r ON r.declaration_id=d.id LEFT JOIN shared_driver_closure_allocations a ON a.declaration_id=d.id WHERE a.id IS NULL OR EXISTS (SELECT 1 FROM audit_events t WHERE t.entity_type='central_workday' AND t.entity_id=w.id AND t.action='accounting.financial_treatment.approved' AND t.details->>'declaration_id'=d.id AND t.details->>'receipt_id'=r.id AND t.details->>'kind'='outstanding') ORDER BY w.anchor_shift_id").fetchall()
         output=[]
+        scoped={}
         for row in rows:
             try:day,legs=authorize(c,user,row['anchor_shift_id'],lock=False)
             except HTTPException as error:
@@ -529,7 +532,18 @@ def inbox(user=Depends(auth.current_user)):
                 raise
             item=view(c,user,day,legs)
             if item.get('allocation') and (item.get('receipt_accounting_review') or {}).get('financially_complete'):continue
+            if audit:
+                if item.get('allocation') or item.get('returned'):continue
+                if not all(accounting(p) and auth.has_permission(p,'orders_view') for p,_ in legs):
+                    raise db.error(403,'DRIVER_AUDIT_SCOPE','راجع صلاحيات الاطلاع لكل براند.')
+                scoped.update({s['id']:s for _,s in legs})
             output.append(item)
+        if audit:
+            from .driver_count_audit import evidence
+            by_shift=evidence(c,scoped)
+            for item in output:
+                for leg in item['legs']:
+                    leg['audit']=ops.safe(by_shift[leg['shift_id']])
         return {'workdays':output}
 
 

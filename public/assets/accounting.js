@@ -735,7 +735,8 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
         const saved=Array.from(host.querySelectorAll('[data-inline-bag]')).find(el=>el.dataset.inlineBag===bag.id);
         const action=saved?.querySelector('[data-manager-bag-custody]')||saved?.querySelector('[data-ac-driver-allocate]');
         if(action){action.click();return;}
-        return guarded(()=>ctx.openCountedDriver(bag.anchor_shift_id));
+        // A count outside a manager card may precede duty end. Do not replace a newer dialog.
+        if(!saved)return;
       }
       if(form)resumeClosure(form);
     });
