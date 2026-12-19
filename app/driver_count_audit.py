@@ -79,7 +79,7 @@ def evidence(c, shifts):
         item['actors'].append(r['display_name'])
     for r in c.execute("""SELECT s.id,s.shift_no,s.opening_halalas,
         coalesce(m.reporting_operational_date,m.delivery_operational_date,
-        (m.opened_at AT TIME ZONE 'Asia/Riyadh'-interval '4 hours')::date) day
+        (m.opened_at AT TIME ZONE 'Asia/Riyadh'-interval '4 hours')::date) AS day
         FROM shifts s JOIN shifts m ON m.id=s.manager_shift_id WHERE s.id=ANY(%s)""",(ids,)).fetchall():
         sid=r['id'];s=shifts[sid]
         result[sid].update(number=r['shift_no'],day=r['day'],opening=r['opening_halalas'],
