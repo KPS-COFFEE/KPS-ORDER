@@ -39,6 +39,9 @@ def overlay_preservation(conn, baseline=None):
 
 
 def test_explicit_overlay_schema_is_complete_and_hashes_are_exact():
+    assert 'accounting_terminal_evidence' in compat.TABLES
+    assert 'accounting_terminal_evidence' in compat.AUTH_TABLES
+    assert 'accounting_terminal_evidence' in db.PRESERVED_TABLES
     assert compat.TABLES == exports.TABLES
     assert compat.AUTH_TABLES == exports.AUTH_TABLES
     assert set(db.PRESERVED_TABLES) <= set(preserved_tables())
