@@ -13,6 +13,8 @@ def test_guided_shift(brand,lang,width):
         page=browser.new_page(viewport={'width':width,'height':860})
         page.set_default_timeout(1800)
         page.on('pageerror',lambda e: print(e))
+        page.route('https://test.invalid/**',lambda route: route.fulfill(body='<html></html>',content_type='text/html'))
+        page.goto('https://test.invalid/')
         page.set_content('<main id="content"></main><dialog id="modal"><div id="modal-body"></div></dialog>')
         page.evaluate("lang=>document.documentElement.dir=lang==='ar'?'rtl':'ltr'",lang)
         for sheet in ['ops.css','assets/appearance.css','assets/accounting.css']:
@@ -32,9 +34,13 @@ def test_guided_shift(brand,lang,width):
             modal:(title,html,save)=>{
               document.querySelector('#modal-body').innerHTML=html;modal.showModal();
               const f=modal.querySelector('form');
-              f.onsubmit=async e=>{e.preventDefault();await save(new FormData(f),f)};
+              if(f)f.onsubmit=async e=>{e.preventDefault();await save(new FormData(f),f)};
             },
-            api:async path=>structuredClone(path.includes('options')?options:path.includes('manager-cards')?{cards:[card]}:{bags:[bag]}),
+            api:async path=>structuredClone(path.includes('reports?')?{settlements:[
+              {...driver,driver_id:'u',shift_no:12,daily_approval_id:card.approved_day?.id},
+              {...driver,id:'wrong-driver',driver_id:'other'},
+              {...driver,id:'wrong-day',driver_id:'u',day:'2026-12-17'}
+            ]}:path.includes('options')?options:path.includes('manager-cards')?{cards:[card]}:{bags:[bag]}),
             mutation:async (path,body)=>{
               writes.push([path,body]);
               if(path.endsWith('/count'))Object.assign(bag,{count_id:'ref01',received_cash_halalas:body.received_cash_halalas,counted_at:day+'T10:00:00Z'});
@@ -72,6 +78,12 @@ def test_guided_shift(brand,lang,width):
         submit.click()
         loc('.ac-day-report').wait_for()
         assert page.evaluate('writes.length')==4
+        loc('[data-driver-file]').click()
+        assert loc('dialog[open] [data-file-entry]').count()==1
+        assert 'D-000012' in loc('dialog').inner_text()
+        assert 'report' in loc('dialog').inner_text()
+        assert 'operations_brand='+brand in loc('dialog a').get_attribute('href')
+        page.evaluate('modal.close()')
         loc('[data-manager-status]').select_option('pending')
         assert loc('[data-manager-card]').is_hidden()
         for change in ['variance','readOnly','self','shared']:
