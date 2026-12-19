@@ -68,3 +68,41 @@ def test_frozen_per_brand_amounts_never_net_or_split_an_ambiguous_float():
     assert exact_count_plan(dec,receipt,bag,shifts[:1]) is None
     frozen[0]['permanent_float_halalas']=10
     assert exact_count_plan(dec,receipt,bag,shifts) is None
+
+
+@pytest.mark.postgres
+def test_document_legacy_receipt_then_count_independently(central):
+    from test_aggregate_driver_closure import submit_physical
+    _,actor,post,_,_=central
+    manager,driver,path,declared=submit_physical(central)
+    receipt=post('manager',path+'/physical-receipt',dict(declaration_id=declared['declaration_id'],
+                 received_halalas=700,confirmed=True,reference='Manager documented bag'))
+    link='/api/cash-bags/workdays/'+driver['shift']['id']+'/legacy-evidence'
+    body=dict(declaration_id=declared['declaration_id'],receipt_id=receipt['receipt_id'],
+              branch_id='kps-branch-1',reference='Original document bag A001',confirmed=True)
+    post('driver',link,body,status=403)
+    post('accountant',link,{**body,'confirmed':False},status=422)
+    post('accountant',link,{**body,'receipt_id':'stale'},status=409)
+    key=uuid4().hex
+    record=post('accountant',link,body,key=key)
+    assert post('accountant',link,body,key=key)==record
+    post('accountant',link,body,status=409)
+    detail=actor('accountant').get(path+'/physical-closure').json()
+    assert not detail['can_allocate'] and not detail['cash_bag']['count_id']
+    assert not detail.get('exact_count_plan')
+    post('accountant','/api/cash-bags/'+record['bag_id']+'/count',
+         dict(received_cash_halalas=690,card_halalas=900,confirmed=True,reference='Cash counted'))
+    detail=actor('accountant').get(path+'/physical-closure').json()
+    assert detail['state']=='cash_bag_custody_review_pending' and not detail['can_allocate']
+    assert detail['cash_bag']['accounting_custody_difference_halalas']==-10
+    route='/api/shared-driver-closures?audit=true'
+    assert actor('accountant').get(route).status_code==403
+    assert actor('driver').get(route).status_code==403
+    response=actor('owner').get(route)
+    assert response.status_code==200,response.text
+    item=next(w for w in response.json()['workdays'] if w['declaration']['id']==body['declaration_id'])
+    assert len(item['legs'])==2
+    for leg in item['legs']:
+        assert leg['audit']['settlements']==0 and leg['audit']['cash']==0
+    with db.tx() as c:
+        assert not c.execute('SELECT 1 FROM shared_driver_closure_allocations WHERE declaration_id=%s',(body['declaration_id'],)).fetchone()
