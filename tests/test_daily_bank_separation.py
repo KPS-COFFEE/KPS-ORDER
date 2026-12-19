@@ -35,3 +35,12 @@ def test_daily_still_requires_driver_evidence(field):
     dict(outstanding_receivable_halalas=1),dict(outstanding_payable_halalas=1)])
 def test_blockers_remain_visible(change):
     assert not closure_state({**sample(),**change})['daily_complete']
+
+
+def test_staff_count_includes_pending_shifts_and_deduplicates_repeat_duties():
+    from app.accounting_statements import distinct_driver_count
+    shifts = [{'id': 'first', 'user_id': 'a', 'status': 'closed'},
+              {'id': 'second', 'user_id': 'a', 'status': 'submitted'},
+              {'id': 'third', 'user_id': 'b', 'status': 'open'}]
+    assert distinct_driver_count(shifts) == 2
+    assert distinct_driver_count([]) == 0
