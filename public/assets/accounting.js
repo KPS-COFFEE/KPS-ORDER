@@ -453,6 +453,17 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
       if(!card||dailyDone(card)||card.operationally_closed===false)continue;
       const slot=panel.querySelector('[data-guide]');
       if(!slot?.append)continue;
+      // A peer's unresolved exception must not hide another driver's counted bag.
+      const eligible=Array.from(panel.querySelectorAll('.ac-pending-driver [data-ac-driver-allocate]')).find(el=>
+        el.closest('[data-inline-bag]')&&!el.closest('[data-inline-bag]').querySelector('[data-manager-bag-custody]'));
+      if(eligible&&!card.approved_day){
+        const next=document.createElement('button');
+        next.type='button';next.className='ac-guide-button';next.dataset.manualReview='true';
+        next.textContent=tr('متابعة تسوية السائق','Review driver settlement')+' · '+eligible.closest('.ac-pending-driver').querySelector('strong').textContent;
+        next.onclick=()=>{if(panel.isConnected&&!busy)eligible.click();};
+        slot.append(next);
+        continue;
+      }
       const stop=card.custody_review_pending||card.review_needed_count||
         card.drivers.some(r=>r.variance_pending)||card.cash_bags?.some(b=>b.accounting_custody_review_required);
       const followUp=card.approved_day&&(card.outstanding_receivable_halalas||card.outstanding_payable_halalas);
@@ -470,7 +481,7 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
           slot.append(link);
           continue;
         }
-        slot.textContent=tr('توقفت المتابعة حتى مراجعة الفروقات الموضحة في الشفت.','Review the flagged differences before continuing.');
+        slot.textContent=tr('راجع الفروقات الموضحة. يمكن تسوية بقية السائقين من بطاقاتهم.','Review flagged differences. Other drivers can be settled individually.');
         continue;
       }
       if(card.approved_day)continue;
@@ -648,7 +659,10 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
     const bags=cards.flatMap(card=>card.cash_bags||[]);
     host.querySelectorAll('[data-manager-bag-count]').forEach(button=>button.onclick=()=>{managerCardOpenIds.add(button.closest('[data-manager-card]').dataset.managerCard);saveManagerCardView();countWorkspaceBag(bags.find(b=>b.id===button.dataset.managerBagCount));});
     host.querySelectorAll('[data-manager-bag-custody]').forEach(button=>button.onclick=()=>{const bag=bags.find(b=>b.id===button.dataset.managerBagCustody);if(bag)return guarded(()=>openTreatments({id:bag.id,custody_bag_id:bag.id,driver_name:bag.driver_name,day:bag.shift_date}));});
-    host.querySelectorAll('[data-ac-driver-allocate]').forEach(button=>button.onclick=()=>guarded(()=>ctx.openSharedDriverClosure(button.dataset.acDriverAllocate)));
+    host.querySelectorAll('[data-ac-driver-allocate]').forEach(button=>button.onclick=()=>guarded(()=>{
+      const open=button.closest('[data-inline-bag]')&&ctx.openCountedDriver||ctx.openSharedDriverClosure;
+      return open(button.dataset.acDriverAllocate);
+    }));
   }
   function managerCardNext(card){
     let next;
@@ -715,7 +729,15 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
       if(!fd.has('confirmed'))throw new Error(tr('أكد الاستلام والعد الفعلي أولا.','Confirm actual collection and count first.'));
       await mutation('/api/cash-bags/'+encodeURIComponent(bag.id)+'/count',{received_cash_halalas:cents(fd.get('cash')),card_halalas:cents(fd.get('card')),reference:fd.get('reference'),note:fd.get('note')||'',confirmed:true});
       if(form&&(host.accountingSession!==options.accountingSession||document.querySelector("#modal-body form")!==form))return;
-      closeModal();await load();if(form)resumeClosure(form);
+      closeModal();await load();
+      if(form&&ctx.openCountedDriver&&bag.anchor_shift_id&&host.accountingSession===options.accountingSession&&
+         document.querySelector('#modal-body form')===form&&!document.querySelector('#modal[open]')){
+        const saved=Array.from(host.querySelectorAll('[data-inline-bag]')).find(el=>el.dataset.inlineBag===bag.id);
+        const action=saved?.querySelector('[data-manager-bag-custody]')||saved?.querySelector('[data-ac-driver-allocate]');
+        if(action){action.click();return;}
+        return guarded(()=>ctx.openCountedDriver(bag.anchor_shift_id));
+      }
+      if(form)resumeClosure(form);
     });
   }
 
@@ -738,6 +760,9 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
       const status=e.variance_pending?tr('فرق تحت المراجعة','Variance pending'):
         !e.balance_approved?tr('بانتظار الموازنة','Balance pending'):
         !e.cash_recorded?tr('بانتظار استلام النقد','Receipt pending'):
+        e.financially_complete&&e.period_approval_allowed?tr('تسوية السائق مكتملة','Driver settled'):
+        e.financial_state==='review_approved_outstanding'?tr('مبلغ تحت المتابعة','Outstanding amount'):
+        e.financially_complete===false?tr('تسوية السائق تحتاج مراجعة','Driver settlement needs review'):
         e.daily_approval_id?tr('مراجعة الشفت معتمدة','Shift review approved'):
         Object.hasOwn(e,'daily_approval_id')?tr('بانتظار اعتماد الشفت','Shift approval pending'):tr('راجع حالة اليوم في الكشف','See daily review status');
       return `<article class="panel" data-file-entry="${esc(e.id)}">

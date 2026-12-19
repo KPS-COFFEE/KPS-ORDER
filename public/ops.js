@@ -706,7 +706,7 @@
         finally{if(select.isConnected){select.disabled=false;select.value=state.accountingBrand||current;}}
       };
     }
-    await window.KPSAccounting.open({view,api:accountingApi,mutation:accountingMutation,tr,esc,money,heading:accountingHeading,modal,closeModal,cents,csrf:state.csrf,user:state.user,lang:state.lang,brand,initialStatement:state.page==='driverStatements',openSharedAccounting:sharedDriverAccountingInbox,openSharedDriverClosure:shiftDetail,openSharedManagerClosure:sharedManagerClosure});
+    await window.KPSAccounting.open({view,api:accountingApi,mutation:accountingMutation,tr,esc,money,heading:accountingHeading,modal,closeModal,cents,csrf:state.csrf,user:state.user,lang:state.lang,brand,initialStatement:state.page==='driverStatements',openSharedAccounting:sharedDriverAccountingInbox,openCountedDriver:id=>sharedDriverClosure(id),openSharedDriverClosure:shiftDetail,openSharedManagerClosure:sharedManagerClosure});
   }
   async function linkedEmployeeFollowup(id,brand){const actorId=state.user.id;await window.KPSEmployeeTickets.open({api:(path,options={})=>scopedApi(path,{...options,brand}),mutation:(path,body,button)=>mutation(path,body,button,{brand}),tr,esc,heading,modal,closeModal,user:state.user,lang:state.lang,linkedOnly:true,initialTicket:id,active:()=>state.user?.id===actorId});}
   async function employeeTickets(){const pageLoad=arguments[0]||null,api=pageReadApi(pageLoad);const employeeId=state.user.id;await window.KPSEmployeeTickets.open({api,mutation,tr,esc,heading,modal,closeModal,user:state.user,lang:state.lang,active:()=>state.user?.id===employeeId&&state.page==='employeeTickets'});}
@@ -1893,7 +1893,7 @@
     if(b.count_id){modal(tr('تفاصيل جرد الكيس','Bag count details'),`<dl class="data-grid">${dataItem(tr('السائق','Driver'),esc(b.driver_name))}${dataItem(tr('مرجع الكيس','Bag reference'),esc(b.reference))}${dataItem(tr('الكاش المعلن','Declared cash'),money(b.declared_cash_halalas))}${dataItem(tr('الكاش المستلم فعليًا','Actual cash received'),money(b.received_cash_halalas))}${dataItem(tr('فرق الجرد','Count difference'),money(b.cash_difference_halalas))}${dataItem(tr('الشبكة المعلنة','Declared card'),money(b.declared_card_halalas))}${dataItem(tr('موازنة الشبكة المسجلة','Recorded card settlement'),money(b.card_halalas))}${dataItem(tr('المحاسبة — سجل الاستلام والجرد','Accountant — recorded collection and count'),esc(b.counted_by_name))}${dataItem(tr('وقت الجرد','Count time'),esc(datetime(b.counted_at)))}${dataItem(tr('مرجع الجرد','Count reference'),esc(b.count_reference))}${dataItem(tr('ملاحظات الجرد','Count notes'),esc(b.count_note))}</dl>`);return;}
     modal(tr('جرد كيس السائق','Count driver bag')+' — '+b.driver_name,`<form class="stack"><p>${esc(b.reference)}</p>${amountField(tr('الكاش المستلم بعد العد','Actual counted cash'),'cash',null)}${amountField(tr('موازنة الشبكة داخل الكيس','Card settlement in bag'),'card',null)}${field(tr('مرجع الاستلام والجرد','Count / collection reference'),'reference','',{required:true,maxlength:200})}${textarea(tr('ملاحظات الجرد والفروقات','Count notes and differences'),'note','')}${check(tr('سحبت الكيس واستلمت وعددت النقد فعليًا','I collected the bag and physically counted its cash'),'confirmed')}${formEnd(tr('تسجيل الاستلام والجرد','Record collection and count'))}</form>`,async fd=>{if(!fd.has('confirmed'))throw new Error(tr('أكد الاستلام الفعلي','Confirm actual receipt'));await mutation('/api/cash-bags/'+encodeURIComponent(id)+'/count',{received_cash_halalas:cents(fd.get('cash')),card_halalas:cents(fd.get('card')),reference:fd.get('reference'),note:fd.get('note')||'',confirmed:true});await cashBagInbox();});
   }
-  async function sharedDriverClosure(id,original=null){
+  async function sharedDriverClosure(id,original=null,manual=false){
     const x=await api('/api/central-operations/workdays/'+encodeURIComponent(id)+'/physical-closure');
     const s=original?.shift||x.shift,own=s.user_id===state.user.id,manager=state.user.role==='delivery_manager'&&!own;
     const dec=x.declaration,submitted=Boolean(dec&&!x.returned),canSubmit=!submitted&&((own&&s.status==='closing')||(manager&&['open','closing'].includes(s.status)));
@@ -1914,6 +1914,35 @@
       modal(tr('المحاسبة: راجع فرق استلام النقد','Accounting: review cash receipt difference'),`<div class="stack">${driverOrderReviewControl(s,id)}${actual}${expected}${notice(tr('إقرار السائق والاستلام الفعلي محفوظان كلٌّ على حدة. الفرق تحت المراجعة ولا يُحمّل للسائق تلقائيًا. الإسناد والاعتماد المالي محجوبان حتى استكمال معالجة محاسبية معتمدة مرتبطة بالأصل. انتهاء الوردية التشغيلي مستقل.','Driver declaration and physical receipt are preserved separately. The difference is under review without automatic driver liability. Attribution and financial approval remain blocked pending an approved accounting treatment linked to the originals. Operational workday completion is separate.'),'warn')}<button data-action="shared-financial-treatment" data-id="${esc(id)}">${esc(tr('فتح المعالجة المحاسبية','Open accounting treatment'))}</button></div>`);return;
     }
     if(x.can_allocate&&x.receipt&&!x.allocation){
+      const plan=x.exact_count_plan;
+      if(plan&&!manual&&bag?.count_id===plan.confirmed_count_id){
+        const breakdown=plan.legs.map(line=>{
+          const leg=x.legs.find(l=>l.shift_id===line.shift_id);
+          return `<section class="panel"><h3>${esc(leg.brand_id==='kps'?tr('كبز','KPS'):tr('عنبيشن','Enbishan'))}</h3>
+            <dl class="data-grid">${dataItem(tr('الكاش المستلم','Cash received'),money(line.received_halalas))}
+            ${dataItem(tr('الشبكة','Card'),money(line.terminal_total_halalas))}
+            ${line.retained_halalas?dataItem(tr('العهدة المحتفظ بها','Retained float'),money(line.retained_halalas)):''}</dl></section>`;
+        }).join('');
+        modal(tr('تأكيد تسوية السائق','Confirm driver settlement'),`<form id="central-closure-form" class="stack">
+          <strong>${esc(x.driver_name)} · ${esc(s.delivery_operational_date||x.shift.delivery_operational_date||'')}</strong>
+          <p>${esc(tr('الكيس','Bag'))} <bdi>${esc(bag.reference)}</bdi> · ${esc(tr('مرجع الجرد','Count reference'))} <bdi>${esc(bag.count_reference||bag.count_id)}</bdi></p>
+          ${driverOrderReviewControl(s,id)}${breakdown}
+          ${notice(tr('الكاش والشبكة مطابقان للجرد والسجل. بتأكيدك تُسند المبالغ وتُعتمد الموازنة والاستلام في كشف السائق. اعتماد المدير والبنك منفصلان.','Cash and card match the count and ledger. Confirm to post the allocation, balance and receipt to the driver statement. Manager and bank reviews remain separate.'))}
+          <button type="button" class="quiet" data-review-allocation>${esc(tr('مراجعة التوزيع أو تعديله مع السبب','Review or correct allocation with a reason'))}</button>
+          ${formEnd(tr('تأكيد المطابقة وإقفال السائق','Confirm match and settle driver'))}</form>`,async (fd,form)=>{
+          if(form.dataset.submitted)return;
+          form.dataset.submitted='true';
+          try{
+            await mutation('/api/central-operations/workdays/'+encodeURIComponent(id)+'/physical-allocation',plan);
+          }catch(err){delete form.dataset.submitted;throw err;}
+          if(!form.isConnected)return;
+          state.closureDirty=false;closeModal();await loadPage();
+          setStatus(tr('اكتملت تسوية السائق في الكشف','Driver settlement posted to statement')+' · '+x.driver_name);
+        });
+        const edit=$('#central-closure-form [data-review-allocation]');
+        edit.onclick=()=>{if(!edit.form.dataset.submitted)sharedDriverClosure(id,original,true).catch(e=>setStatus(e.message,true));};
+        return;
+      }
       // Frozen per-brand evidence, never a percentage split or an automatic posting.
       const basis=dec.expected_snapshot||[];
       const sources=x.legs.map(l=>basis.find(r=>r.shift_id===l.shift_id&&r.brand_id===l.brand_id));
