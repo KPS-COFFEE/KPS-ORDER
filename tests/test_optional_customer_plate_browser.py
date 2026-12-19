@@ -75,7 +75,10 @@ def test_mobile_car_checkout_and_cashier_without_mandatory_plate(live_app,chromi
         page.goto('/')
         expect(page.locator('.product-card:not([data-product-id="kps-london-cake-combo"]):not([data-product-id="kps-sahlab"]):not([data-product-id="kps-hot-chocolate"])')).to_have_count(31)
         if lang=='en':page.locator('#customer-language').click()
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
+        if not page.locator('#kps-branch-options').evaluate('e=>e.open'): page.locator('#kps-branch-options').locator(':scope > summary').click()
         page.locator('#branch-select').select_option('kps-branch-1')
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
         page.locator('input[name=service][value=car]').check()
         page.locator('#car-model').fill('Corolla')
         page.locator('#car-color-choice').select_option('__custom__')
@@ -112,3 +115,4 @@ def test_mobile_car_checkout_and_cashier_without_mandatory_plate(live_app,chromi
         assert not errors
     finally:
         context.close();owner.close()
+

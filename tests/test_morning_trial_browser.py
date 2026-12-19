@@ -35,6 +35,7 @@ def test_owner_sms_start_zero_permission_members_and_complete_rehearsal(static_c
                     assert request.headers.get('idempotency-key')
                     assert path.startswith('/api/morning-trial/') or path.startswith('/api/identity/owner/sms/')
                 if path=='/api/identity/staff/login-policy':payload={'sms_required':True,'channel':'sms'}
+                elif path=='/api/interviews/access' and request.method=='GET':payload={'allowed':False}
                 elif path=='/api/session':payload={'user':users[role],'csrf_token':'synthetic'}
                 elif path=='/api/morning-trial/current':payload=envelope()
                 elif path=='/api/morning-trial/setup':
@@ -197,3 +198,4 @@ def test_expired_owner_can_stop_and_cancel_only_queued_rehearsal_print(static_cu
         assert trial['status']=='stopped' and print_job['status']=='cancelled'
         assert writes==[('/api/morning-trial/trial-expired/action',{'action':'stop'})]
         browser.close()
+

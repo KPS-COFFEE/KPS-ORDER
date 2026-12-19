@@ -216,11 +216,16 @@ def test_v5_guest_email_invited_driver_one_collection_final_owner_report(v5_live
         customer.goto('/')
         expect(customer.locator('.product-card:not([data-product-id="kps-london-cake-combo"]):not([data-product-id="kps-sahlab"]):not([data-product-id="kps-hot-chocolate"])')).to_have_count(31)
         fonts['guest'] = _font_evidence(customer)
+        if not customer.locator('#kps-service-options').evaluate('e=>e.open'): customer.locator('#kps-service-options').locator(':scope > summary').click()
+        if not customer.locator('#kps-branch-options').evaluate('e=>e.open'): customer.locator('#kps-branch-options').locator(':scope > summary').click()
         customer.locator('#branch-select').select_option('kps-branch-1')
         expect(customer.locator('#branch-directions')).to_have_attribute('href', __import__('re').compile(r'destination=28\.4001%2C45\.9001'))
+        if not customer.locator('#kps-service-options').evaluate('e=>e.open'): customer.locator('#kps-service-options').locator(':scope > summary').click()
         customer.locator('input[name=service][value=delivery]').check()
         customer.locator('#neighborhood').fill('حي اختبار V5 فقط')
         customer.locator('#address').fill('عنوان اختبار معزول — لا تجهيز ولا إرسال فعلي')
+        if not customer.locator('#kps-service-options').evaluate('e=>e.open'): customer.locator('#kps-service-options').locator(':scope > summary').click()
+        if not customer.locator('#kps-other-location').evaluate('e=>e.open'): customer.locator('#kps-other-location').locator(':scope > summary').click()
         customer.locator('#manual-location-button').click()
         customer.locator('#manual-location summary').click()
         customer.locator('#latitude').fill('28.4002')
@@ -476,3 +481,4 @@ def test_v5_guest_email_invited_driver_one_collection_final_owner_report(v5_live
     finally:
         for context in contexts.values():
             context.close()
+

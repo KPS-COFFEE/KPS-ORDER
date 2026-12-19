@@ -61,6 +61,8 @@ def test_v5_guest_zoom_focus_orientation_and_delivery_neighborhood(live_app, chr
         page.goto('/')
         expect(page.locator('.product-card:not([data-product-id="kps-london-cake-combo"]):not([data-product-id="kps-sahlab"]):not([data-product-id="kps-hot-chocolate"])')).to_have_count(31)
         fonts = _assert_real_fonts(page)
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
+        if not page.locator('#kps-branch-options').evaluate('e=>e.open'): page.locator('#kps-branch-options').locator(':scope > summary').click()
         page.locator('#branch-select').select_option('kps-branch-1')
         page.wait_for_timeout(150)
         zoom = page.get_by_role('button', name='تكبير صورة اسبريسو', exact=True)
@@ -88,8 +90,11 @@ def test_v5_guest_zoom_focus_orientation_and_delivery_neighborhood(live_app, chr
         expect(page.locator('.cart-line')).to_have_count(1)
         page.locator('#customer-name').fill('عميل اختبار واجهة V5 فقط')
         page.locator('#customer-phone').fill('0500000099')
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
         page.locator('input[name=service][value=delivery]').check()
         page.locator('#address').fill('')
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
+        if not page.locator('#kps-other-location').evaluate('e=>e.open'): page.locator('#kps-other-location').locator(':scope > summary').click()
         page.locator('#manual-location-button').click()
         page.locator('#manual-location summary').click()
         page.locator('#latitude').fill('28.4002')
@@ -182,4 +187,5 @@ def test_v5_owner_explicitly_clears_disabled_branch_configuration(live_app, chro
         assert not errors
     finally:
         context.close()
+
 

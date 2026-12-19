@@ -113,6 +113,8 @@ def test_temporary_owner_pause_preserves_phrases_design_and_later_explicit_activ
              'ticker_seconds': 42, 'quote_enabled': True, 'quote_text': 'نص البنر المحفوظ'}
     settings = {'homepage_presentation': saved, 'theme': {'profile': 'CHARCOAL'}, 'operational_day_start': '05:30'}
     with db.tx() as conn:
+        # Preserve existing owner campaign approvals when changing presentation.
+        settings = conn.execute("SELECT settings FROM app_settings WHERE brand_id='kps'").fetchone()['settings'] | settings
         conn.execute('UPDATE app_settings SET settings=%s WHERE brand_id=%s', (db.json(settings), 'kps'))
         conn.execute("INSERT INTO brands(id,name) VALUES('other-pause-test','Other isolated brand')")
         conn.execute("INSERT INTO app_settings(brand_id,settings) VALUES('other-pause-test',%s)", (db.json(settings),))
@@ -214,3 +216,4 @@ def test_customer_banner_no_watermark_and_owner_rotating_presentation(live_app, 
         'el => getComputedStyle(el).animationName') == 'none'
     assert not errors
     context.close()
+

@@ -191,14 +191,38 @@ def test_manager_prepares_new_day_without_opening_customer_service(delivery_ops)
 
 
 @pytest.mark.postgres
+def test_next_evening_order_cannot_be_assigned_to_previous_manager(delivery_ops):
+    _, post, _, shifts, clock, body = delivery_ops
+    clock[0] = local('2026-10-10T03:59:00')
+    manager, driver = shifts()
+    clock[0] = local('2026-10-10T16:01:00')
+    with db.tx() as c:
+        c.execute(sql.SQL('ALTER TABLE orders ALTER COLUMN created_at SET DEFAULT {}').format(sql.Literal(clock[0])))
+    oid = post('customer', '/api/orders', body)['order']['id']
+    rejected = post('manager', '/api/orders/' + oid + '/assign', {'driver_shift_id': driver},status=409)
+    assert rejected['detail']['code'] == 'MANAGER_NEW_DAY_REQUIRED'
+    with db.tx() as c:
+        assert not c.execute('SELECT 1 FROM driver_tasks WHERE order_id=%s',(oid,)).fetchone()
+
+
+@pytest.mark.postgres
 def test_pre_cutoff_order_finishes_and_custody_closes_after_cutoff(delivery_ops):
     actor, post, _, shifts, clock, body = delivery_ops
     clock[0] = local('2026-10-10T03:59:00')
+    # Only this test's disposable schema. PostgreSQL normally uses the real
+    # server clock while the admission service uses our simulated Riyadh clock.
+    with db.tx() as c:
+        c.execute(sql.SQL('ALTER TABLE orders ALTER COLUMN created_at SET DEFAULT {}').format(sql.Literal(clock[0])))
+        c.execute(sql.SQL('ALTER TABLE shifts ALTER COLUMN opened_at SET DEFAULT {}').format(sql.Literal(clock[0])))
     manager, driver = shifts()
     created = post('customer', '/api/orders', body)['order']
     oid = created['id']
     assert created['delivery_operational_date'] == '2026-10-09'
     assert created['snapshot']['delivery_operating_day']['date'] == '2026-10-09'
+    with db.tx() as c:
+        row = c.execute('SELECT o.created_at,s.delivery_operational_date FROM orders o CROSS JOIN shifts s WHERE o.id=%s AND s.id=%s',(oid,manager)).fetchone()
+        assert row['created_at'] == clock[0]
+        assert service_hours.delivery_operational_date(row['created_at']) == row['delivery_operational_date']
     task = post('manager', '/api/orders/' + oid + '/assign', {'driver_shift_id': driver})['task']['id']
     post('driver', '/api/tasks/' + task + '/transition', {'status': 'accepted'})
     clock[0] = local('2026-10-10T04:00:00')
@@ -330,3 +354,4 @@ def test_default_only_eligible_branches_once_and_never_enables_service(client):
     with db.tx() as c:
         assert c.execute('SELECT settings FROM branches WHERE id=%s', (bid,)).fetchone()['settings']['delivery_hours'] == []
         assert c.execute('SELECT count(*) n FROM delivery_hours_decisions').fetchone()['n'] == len(eligible)
+

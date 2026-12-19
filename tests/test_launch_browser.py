@@ -72,7 +72,8 @@ def test_paused_strip_is_hidden_on_mobile_and_desktop_and_keeps_hero_logo_and_ow
         before = context.request.get(live_app + '/api/admin/config').json()
         page.goto('/')
         expect(page.locator('#brand-logo')).to_be_visible()
-        expect(page.locator('#banner-area')).to_be_visible()
+        expect(page.locator('#banner-content')).to_have_text('KPS COFFEE')
+        expect(page.locator('#banner-area')).to_be_hidden()
         for width in (390, 1280):
             page.set_viewport_size({'width': width, 'height': 900})
             expect(page.locator('#announcement-ticker')).not_to_be_visible()
@@ -179,8 +180,10 @@ def test_customer_geolocation_ranks_eligible_branches_filters_cart_delivery_and_
             status=200, content_type='text/html', body='<p>Google Maps destination captured for isolated test.</p>'))
         page.goto('/')
         expect(page.locator('#branch-select option')).to_have_count(21)
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options > summary').click()
         expect(page.locator('#locate-button')).to_be_visible()
         with page.expect_response(lambda response: '/api/branches/nearest' in response.url and response.status == 200) as nearest:
+            if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
             page.locator('#locate-button').click()
         ranked = nearest.value.json()['branches']
         assert ranked[0]['id'] == 'kps-branch-1'
@@ -200,19 +203,26 @@ def test_customer_geolocation_ranks_eligible_branches_filters_cart_delivery_and_
         opened.wait_for_load_state()
         assert parse_qs(urlsplit(opened.url).query)['destination'] == ['28.4,45.9']
         opened.close()
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
         page.locator('input[name=service][value=car]').check()
         expect(page.locator('#car-fields')).to_be_visible()
         expect(directions).to_be_visible()
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
+        if not page.locator('#kps-branch-options').evaluate('e=>e.open'): page.locator('#kps-branch-options').locator(':scope > summary').click()
         page.locator('#branch-select').select_option('kps-branch-9')
         expect(directions).to_have_attribute('href', 'https://www.google.com/maps/dir/?api=1&destination=28.42%2C45.92&destination_place_id=ChIJZdnl4lI51z8RDyi016qRLCA&travelmode=driving')
         # Required location does not force selection or hide manual controls.
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
+        if not page.locator('#kps-branch-options').evaluate('e=>e.open'): page.locator('#kps-branch-options').locator(':scope > summary').click()
         page.locator('#branch-select').select_option('kps-branch-1')
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
         page.locator('input[name=service][value=pickup]').check()
         page.locator('.product-card[data-product-id="kps-08"] .product-content h3 button').click()
         page.locator('#product-add').click()
         expect(page.locator('#product-dialog')).not_to_be_visible()
         expect(page.locator('#nearest-branches .nearest-branch-card[data-branch-id="kps-branch-3"]')).to_have_count(0)
         with page.expect_response(lambda response: '/api/branches/nearest' in response.url and response.status == 200) as delivery:
+            if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
             page.locator('input[name=service][value=delivery]').check()
         result = delivery.value.json()
         assert {branch['id'] for branch in result['branches']} == {'kps-branch-1', 'kps-branch-9'}
@@ -244,15 +254,21 @@ def test_denied_geolocation_retains_city_branch_manual_choice_and_car_directions
         page.goto('/')
         assert page.evaluate("navigator.permissions.query({name:'geolocation'}).then(permission => permission.state)") == 'denied'
         expect(page.locator('#branch-select option')).to_have_count(21)
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
         page.locator('#locate-button').click()
         expect(page.locator('#location-state')).to_contain_text('يدويًا')
         expect(page.locator('#city-select')).to_be_enabled()
         city_value = page.locator('#city-select option').evaluate_all("options => options.find(option => option.textContent.includes('حفر')).value")
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
+        if not page.locator('#kps-branch-options').evaluate('e=>e.open'): page.locator('#kps-branch-options').locator(':scope > summary').click()
         page.locator('#city-select').select_option(city_value)
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
+        if not page.locator('#kps-branch-options').evaluate('e=>e.open'): page.locator('#kps-branch-options').locator(':scope > summary').click()
         page.locator('#branch-select').select_option('kps-branch-9')
         expect(page.locator('#branch-select')).to_have_value('kps-branch-9')
         expect(page.locator('#branch-directions')).to_be_visible()
         assert parse_qs(urlsplit(page.locator('#branch-directions').get_attribute('href')).query)['destination'] == ['28.42,45.92']
+        if not page.locator('#kps-service-options').evaluate('e=>e.open'): page.locator('#kps-service-options').locator(':scope > summary').click()
         page.locator('input[name=service][value=car]').check()
         expect(page.locator('#branch-directions')).to_be_visible()
         expect(page.locator('#nearest-panel')).not_to_be_visible()
@@ -379,6 +395,8 @@ def test_owner_service_visibility_delivery_only_and_pause_one_branch(live_app, c
         assert response.status==200,response.text()
         assert response.json()['saved'] is True
         customer.goto('/')
+        if not customer.locator('#kps-service-options').evaluate('e=>e.open'): customer.locator('#kps-service-options').locator(':scope > summary').click()
+        if not customer.locator('#kps-branch-options').evaluate('e=>e.open'): customer.locator('#kps-branch-options').locator(':scope > summary').click()
         customer.locator('#branch-select').select_option('kps-branch-1')
         expect(customer.locator('input[name=service][value=pickup]').locator('..')).to_be_hidden()
         expect(customer.locator('input[name=service][value=car]').locator('..')).to_be_hidden()
@@ -391,10 +409,14 @@ def test_owner_service_visibility_delivery_only_and_pause_one_branch(live_app, c
                        'reason':'Owner test: stop branch-1 delivery only'})
         assert result['settings']['delivery_enabled'] is False
         customer.reload()
+        if not customer.locator('#kps-service-options').evaluate('e=>e.open'): customer.locator('#kps-service-options').locator(':scope > summary').click()
+        if not customer.locator('#kps-branch-options').evaluate('e=>e.open'): customer.locator('#kps-branch-options').locator(':scope > summary').click()
         customer.locator('#branch-select').select_option('kps-branch-1')
         for kind in ('pickup','car','delivery'):
             expect(customer.locator(f'input[name=service][value={kind}]').locator('..')).to_be_hidden()
         expect(customer.locator('#service-notice')).to_contain_text('موقوفة')
+        if not customer.locator('#kps-service-options').evaluate('e=>e.open'): customer.locator('#kps-service-options').locator(':scope > summary').click()
+        if not customer.locator('#kps-branch-options').evaluate('e=>e.open'): customer.locator('#kps-branch-options').locator(':scope > summary').click()
         customer.locator('#branch-select').select_option('kps-branch-9')
         expect(customer.locator('input[name=service][value=delivery]')).to_be_checked()
 
@@ -413,3 +435,4 @@ def test_owner_service_visibility_delivery_only_and_pause_one_branch(live_app, c
     finally:
         customer_context.close()
         owner_context.close()
+

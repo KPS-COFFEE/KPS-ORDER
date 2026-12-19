@@ -114,6 +114,8 @@ def test_owner_original_image_draft_publish_and_pause_only_black_through_actual_
         with customer.expect_response(lambda r: urlsplit(r.url).path == '/api/catalog'
                 and parse_qs(urlsplit(r.url).query).get('branch_id') == ['kps-branch-1']) as scoped_catalog:
             with _hold_real_catalog_read(database):
+                if not customer.locator('#kps-service-options').evaluate('e=>e.open'): customer.locator('#kps-service-options').locator(':scope > summary').click()
+                if not customer.locator('#kps-branch-options').evaluate('e=>e.open'): customer.locator('#kps-branch-options').locator(':scope > summary').click()
                 customer.locator('#branch-select').select_option('kps-branch-1')
                 # The real branch catalog cannot finish until the lock releases.
                 customer.locator(f'.product-card[data-product-id="{identifier}"] .product-image-button').click()
@@ -154,6 +156,8 @@ def test_owner_original_image_draft_publish_and_pause_only_black_through_actual_
             with customer.expect_response(lambda r: urlsplit(r.url).path == '/api/catalog'
                     and parse_qs(urlsplit(r.url).query).get('branch_id') == [f'kps-branch-{branch_no}']) as scoped_catalog:
                 with _hold_real_catalog_read(database):
+                    if not customer.locator('#kps-service-options').evaluate('e=>e.open'): customer.locator('#kps-service-options').locator(':scope > summary').click()
+                    if not customer.locator('#kps-branch-options').evaluate('e=>e.open'): customer.locator('#kps-branch-options').locator(':scope > summary').click()
                     customer.locator('#branch-select').select_option(f'kps-branch-{branch_no}')
                     customer.locator(f'.product-card[data-product-id="{identifier}"] .product-image-button').click()
                     expect(customer.locator('#product-add')).to_be_disabled()
@@ -194,3 +198,4 @@ def test_owner_original_image_draft_publish_and_pause_only_black_through_actual_
     finally:
         customer_context.close()
         context.close()
+
