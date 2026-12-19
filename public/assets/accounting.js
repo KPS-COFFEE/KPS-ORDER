@@ -8,8 +8,8 @@ window.KPSAccounting={async open(ctx){
   if(ctx.brand){const observer=new MutationObserver(scopeLinks);observer.observe(host,{childList:true,subtree:true});host.__accountingLinkObserver=observer;}
 
   const session=host.accountingSession=Symbol();
-  const options=await api('/api/accounting/options');
-  if(!user||!host.isConnected||host.accountingSession!==session)return;
+  const options={...await api('/api/accounting/options'),accountingSession:session};
+  if(!user||!host.isConnected||host.accountingSession!==options.accountingSession)return;
   const text=(ar,en)=>esc(tr(ar,en));
   const groups={complimentary:tr('الطلبات الصفرية والضيافة والتعويض والاستكمال والإلغاء والطباعة','Zero-value orders, hospitality, compensation, completion, cancellations and reprints'),driver_incentives:tr('استحقاق السائقين اليومي والشهري','Daily and monthly driver entitlement'),driver_incentive_details:tr('تفاصيل وأسباب الاستحقاق','Entitlement details and reasons'),daily:tr('إجمالي يوم التشغيل','Operational day totals'),branch:tr('حسب الفروع','By branch'),items:tr('حسب الأصناف','By item'),driver:tr('حسب السائق','By driver'),driver_daily:tr('عداد السائق اليومي','Daily driver counter'),deficits:tr('العجز والزيادة','Shortages and surpluses'),actions:tr('المرتجعات والإلغاءات والمعالجات','Refunds, cancellations and treatments')};
   groups.driver_statement=tr('كشف السواقين','Driver statements');
@@ -159,12 +159,22 @@ window.KPSAccounting={async open(ctx){
       const r=rows.find(x=>x.id===(b.dataset.driverReceipt||b.dataset.driverBalance));
       const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
       const bag=r.countedBag;
+      const exact=bag&&!r.cash_recorded&&receipt===!!r.balance_approved&&
+        !bag.accounting_custody_review_required&&!bag.accounting_custody_difference_halalas&&
+        !bag.accounting_custody_card_difference_halalas&&!bag.cash_difference_halalas&&
+        Number.isSafeInteger(bag.card_halalas)&&bag.card_halalas===r.bank_halalas&&r.bank_halalas===r.system_bank_halalas&&
+        bag.received_cash_halalas===r.cash_due_halalas&&r.cash_due_halalas===r.system_cash_halalas;
       const countedDay=bag?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(bag.counted_at)):today;
       const title=receipt?tr('تسجيل استلام الكاش الفعلي','Record actual cash receipt'):tr('اعتماد موازنة السائق','Approve driver balance');
       modal(title,`<form class="ac-case-form"><p>${esc(r.driver_name)} · ${esc(r.day)}</p>${receipt?`<p class="notice">${text('وثّق النقد الذي تم استلامه فعليًا، سواء استلمته أنت أو المستلم المخوّل. أدخل مبلغ الكاش فقط مع مرجع الاستلام.','Document cash physically received by you or the authorized recipient. Enter only cash, with the receipt reference.')}</p><p>${text('الكاش المطلوب','Cash due')}: ${esc(money(r.cash_due_halalas))}</p>${field('cash_received',tr('الكاش المستلم فعليًا (ريال)','Cash actually received (SAR)'),'number',bag?(bag.received_cash_halalas/100).toFixed(2):'','min="0" max="1000000000" step="0.01" required')}${field('received_on',tr('تاريخ الاستلام الفعلي','Actual receipt date'),'date',countedDay,`max="${today}" required`)}${field('receipt_reference',tr('مرجع الاستلام','Receipt reference'),'text',bag?String(bag.count_id):'','required maxlength="200"')}`:`${field('bank',tr('موازنة الشبكة المعتمدة (ريال)','Approved card balance (SAR)'),'number',(r.bank_halalas/100).toFixed(2),'min="0" max="1000000000" step="0.01" required')}${field('cash_due',tr('الكاش المطلوب استلامه (ريال)','Cash due for receipt (SAR)'),'number',(r.cash_due_halalas/100).toFixed(2),'min="0" max="1000000000" step="0.01" required')}<p>${text('اعتماد هذه الخطوة لا يؤكد وصول الكاش.','This approval does not confirm receipt of cash.')}</p>`}${receipt?(bag?'<p>'+text('من جرد الكيس. تحقق من الاستلام وتاريخه قبل التأكيد.','From the bag count. Verify receipt and date before confirming.')+'</p>':''):`<label>${text('صورة موازنة الجهاز','Terminal slip')}<input type="file" accept="image/jpeg,image/png,image/webp" name="terminal_slip"></label><small>${text('أرفق صورة أو اكتب مرجع الإثبات في ملاحظة الاعتماد. لا ترفق بيانات بطاقات العملاء.','Attach a slip or enter its reference in the approval note. Exclude customer card data.')}</small>`}<section class="notice"><p>${text('المتوقع حسب النظام: الشبكة','System expected: card')}: ${esc(money(r.system_bank_halalas))} · ${text('الكاش','cash')}: ${esc(money(r.system_cash_halalas))}</p><p>${text('اختيار العميل لا يثبت وسيلة التحصيل. راجع الفعلي بالكاش والشبكة معًا؛ يُحسب العجز النهائي بعد استلام الكاش واعتماد الموازنة.','The customer selection does not establish actual payment. Reconcile actual cash and card together; final shortage is calculated after cash receipt and balance approval.')}</p></section><p id="settlement-change-preview" aria-live="polite"></p><label><span id="settlement-note-label">${text('ملاحظة الاعتماد','Approval note')}</span><textarea name="note" required minlength="3" maxlength="2000"></textarea></label><p class="form-error" role="alert"></p><button type="submit">${esc(title)}</button></form>`,async (fd,form)=>{
-        const body={expected_revision:r.revision,note:fd.get('note')};
+        const body={expected_revision:r.revision,note:String(fd.get('note')||'').trim()};
         if(receipt)Object.assign(body,{cash_received_halalas:cents(fd.get('cash_received')),received_on:fd.get('received_on'),receipt_reference:fd.get('receipt_reference')});
         else Object.assign(body,{bank_halalas:cents(fd.get('bank')),cash_due_halalas:cents(fd.get('cash_due'))});
+        const unchanged=exact&&(receipt?
+          body.cash_received_halalas===bag.received_cash_halalas&&body.received_on===countedDay&&body.receipt_reference===String(bag.count_id):
+          body.bank_halalas===r.bank_halalas&&body.cash_due_halalas===r.cash_due_halalas);
+        if(unchanged&&!body.note)body.note='تأكيد مطابق للجرد · '+bag.count_id;
+        if(body.note.length<3)throw new Error(tr('اكتب سبب الفرق أو التعديل قبل الحفظ','Enter a reason before saving a difference or edit'));
         const slip=fd.get('terminal_slip');
         if(!receipt&&slip?.size){
           if(slip.size>1048576)throw new Error(tr('اختر صورة لا تتجاوز ١ ميجابايت.','Choose an image up to 1 MB.'));
@@ -199,6 +209,27 @@ window.KPSAccounting={async open(ctx){
         }catch{form.querySelector('#settlement-change-preview').textContent='';}};
         form.addEventListener('input',update);update();
       }
+      const currentForm=document.querySelector('#modal-body form');
+      const note=currentForm.elements.note;
+      const explain=()=>{
+        const f=currentForm.elements;
+        let same=false;
+        try{
+          same=exact&&(receipt?
+            f.cash_received.value!==''&&cents(f.cash_received.value)===bag.received_cash_halalas&&f.received_on.value===countedDay&&f.receipt_reference.value===String(bag.count_id):
+            f.bank.value!==''&&f.cash_due.value!==''&&cents(f.bank.value)===r.bank_halalas&&cents(f.cash_due.value)===r.cash_due_halalas);
+        }catch{}
+        note.required=!same;
+        currentForm.querySelector('#settlement-note-label').textContent=same?tr('ملاحظة اختيارية','Optional note'):
+          bag?tr('سبب الفرق أو التعديل (مطلوب)','Difference or edit reason (required)'):tr('ملاحظة الاعتماد أو سبب التعديل','Approval note or edit reason');
+        if(same)currentForm.querySelector('[type=submit]').textContent=receipt?tr('تأكيد استلام النقد المطابق','Confirm matching cash receipt'):tr('تأكيد الموازنة المطابقة','Confirm matching balance');
+        else if(receipt)currentForm.querySelector('[type=submit]').textContent=title;
+      };
+      if(exact){
+        const proof=currentForm.querySelector('input[name=terminal_slip]')?.closest('label')?.nextElementSibling;
+        if(proof)proof.textContent=tr('مرجع الجرد مرفق تلقائيًا عند التطابق. صورة الجهاز اختيارية.','Count reference attached on match. Slip optional.');
+      }
+      currentForm.addEventListener('input',explain);explain();
     });
   }
 
@@ -305,7 +336,7 @@ window.KPSAccounting={async open(ctx){
   const managerCardOpenIds=new Set(view.managerCardOpenIds||[]);
   const saveManagerCardView=()=>{Object.assign(view,{managerCardOffset,managerCardFocus,managerCardOpenIds:[...managerCardOpenIds]});};
   async function loadManagerCards(openId=''){
-    if(host.accountingSession!==session)return;
+    if(host.accountingSession!==options.accountingSession)return;
     const previousCards=[...host.querySelectorAll('[data-manager-card]')];
     if(previousCards.length){for(const card of previousCards){if(card.open)managerCardOpenIds.add(card.dataset.managerCard);else managerCardOpenIds.delete(card.dataset.managerCard);}}
     const openCards=new Set(managerCardOpenIds);
@@ -321,7 +352,7 @@ window.KPSAccounting={async open(ctx){
     const range=host.__dailyRange;
     const requestId=Symbol();
     host.dailyRequest=requestId;
-    const current=()=>host.isConnected&&host.accountingSession===session&&host.dailyRequest===requestId&&['settlements','matching'].includes(tab);
+    const current=()=>host.isConnected&&host.accountingSession===options.accountingSession&&host.dailyRequest===requestId&&['settlements','matching'].includes(tab);
     const query=offset=>api('/api/accounting/manager-cards?'+new URLSearchParams({
       offset,page_size:20,focus_id:range?'':managerCardFocus,...(range||{})
     }));
@@ -352,7 +383,7 @@ window.KPSAccounting={async open(ctx){
       for(const r of c.drivers){
         // A shared bag is not an individual brand's receipt.
         const linked=(c.cash_bags||[]).filter(b=>b.count_id&&b.shift_ids?.length===1&&b.shift_ids[0]===r.shift_id);
-        if(linked.length===1&&!r.cash_recorded&&linked[0].counted_at&&Number.isSafeInteger(linked[0].received_cash_halalas)){
+        if(linked.length===1&&(c.cash_bags||[]).filter(b=>b.shift_ids?.includes(r.shift_id)).length===1&&!r.cash_recorded&&linked[0].counted_at&&Number.isSafeInteger(linked[0].received_cash_halalas)){
           r.countedBag=linked[0];
         }
       }
@@ -384,7 +415,7 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
       if(!r?.user_id||!r.day||!options.can_report)return;
       const q=new URLSearchParams({start:r.day,end:r.day,group:'driver_statement',driver_ids:r.user_id,lang,format:'json'});
       const file=await api('/api/accounting/reports?'+q);
-      if(!b.isConnected||host.accountingSession!==session||document.querySelector('#modal[open]'))return;
+      if(!b.isConnected||host.accountingSession!==options.accountingSession||document.querySelector('#modal[open]'))return;
       const entries=(file.settlements||[]).filter(e=>e.driver_id===r.user_id&&e.day===r.day);
       if(!entries.some(e=>e.id===r.id))throw new Error(tr('تعذر التحقق من ربط الشفت بملف السائق','Could not verify this shift in the driver file'));
       modal(tr('ملف السائق','Driver file')+' · '+r.driver_name+' · '+r.day,driverRecords(entries));
@@ -406,7 +437,12 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
       const table=card.querySelector('.ac-table');if(table)table.scrollLeft=tablePositions.get(card.dataset.managerCard)||0;
     }
     if(previousCards.length)window.scrollTo({top:position,behavior:'instant'});
-    host.querySelectorAll('[data-day-approve]').forEach(b=>b.onclick=()=>modal(tr('اعتماد تقفيلة اليوم','Approve day closure'),`<form class="ac-case-form"><p>${text('يحفظ تقريرًا ثابتًا باسم كل سائق، بالمبالغ والفروقات وسجل التعديلات.','Saves a fixed report per driver with amounts, variances and adjustment history.')}</p><label>${text('ملاحظة الاعتماد','Approval note')}<textarea name="note" required minlength="3" maxlength="2000"></textarea></label><button type="submit">${text('اعتماد وإصدار التقرير','Approve and issue report')}</button></form>`,async fd=>{await mutation('/api/accounting/manager-cards/'+encodeURIComponent(b.dataset.dayApprove)+'/approve-day',{note:fd.get('note')});closeModal();await loadManagerCards(b.dataset.dayApprove);}));
+    host.querySelectorAll('[data-day-approve]').forEach(b=>b.onclick=()=>{
+      const card=cards.find(c=>c.id===b.dataset.dayApprove);
+      const clean=card?.ready&&card.drivers.length>0&&card.drivers.every(r=>r.channels_matched&&r.cash_received_halalas===r.cash_due_halalas&&!r.variance_pending)&&
+        !card.review_needed_count&&!card.custody_review_pending&&!card.outstanding_receivable_halalas&&!card.outstanding_payable_halalas;
+      modal(tr('اعتماد تقفيلة اليوم','Approve day closure'),`<form class="ac-case-form"><p>${text('يحفظ تقريرًا ثابتًا باسم كل سائق، بالمبالغ والفروقات وسجل التعديلات.','Saves a fixed report per driver with amounts, variances and adjustment history.')}</p><p>${esc(card.manager_name)} · ${esc(card.day)} · ${esc(card.drivers.length)} ${text('سائق / شفت','driver shifts')}</p><label>${clean?text('ملاحظة اختيارية','Optional note'):text('ملاحظة الاعتماد','Approval note')}<textarea name="note" ${clean?'':'required'} minlength="3" maxlength="2000"></textarea></label><button type="submit">${text('اعتماد وإصدار التقرير','Approve and issue report')}</button></form>`,async fd=>{await mutation('/api/accounting/manager-cards/'+encodeURIComponent(b.dataset.dayApprove)+'/approve-day',{note:String(fd.get('note')||'').trim()||(clean?'اعتماد مراجعة الشفت وإصدار التقرير':'')});closeModal();await loadManagerCards(b.dataset.dayApprove);});
+    });
   }
   // Reuse the permitted controls. Only the accountant submits each form.
   function bindClosureGuide(cards){
@@ -429,7 +465,7 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
           link.className='ac-guide-button';
           link.dataset.manualReview='true';
           link.textContent=[tr('مراجعة ومتابعة','Review and follow up'),action.dataset.varianceConfirm?pending?.driver_name:action.closest('[data-inline-bag]')?.querySelector('strong')?.textContent,action.textContent].filter(Boolean).join(' · ');
-          link.onclick=()=>{if(panel.isConnected&&host.accountingSession===session)action.click();};
+          link.onclick=()=>{if(panel.isConnected&&host.accountingSession===options.accountingSession)action.click();};
           slot.append(link);
           continue;
         }
@@ -455,7 +491,7 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
       button.className='ac-guide-button';
       button.textContent=[tr('متابعة التقفيلة','Continue closure'),name,target.textContent].filter(Boolean).join(' · ');
       button.onclick=()=>{
-        if(host.accountingSession!==session||!panel.isConnected||panel.hidden||!panel.open||target.disabled||document.querySelector('#modal[open]'))return;
+        if(host.accountingSession!==options.accountingSession||!panel.isConnected||panel.hidden||!panel.open||target.disabled||document.querySelector('#modal[open]'))return;
         target.click();
         const form=document.querySelector('#modal[open] #modal-body form');
         if(!form)return;
@@ -472,7 +508,7 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
   }
   function resumeClosure(form){
     const id=form?.dataset.guideShift;
-    if(!id||host.accountingSession!==session||document.querySelector('#modal[open]')||document.querySelector('#modal-body form')!==form)return;
+    if(!id||host.accountingSession!==options.accountingSession||document.querySelector('#modal[open]')||document.querySelector('#modal-body form')!==form)return;
     const panel=Array.from(host.querySelectorAll('[data-manager-card]')).find(el=>el.dataset.managerCard===id);
     if(!panel?.open||panel.hidden)return;
     const slot=panel.querySelector('[data-guide]');
@@ -678,7 +714,7 @@ host.querySelector('#ac-results').innerHTML=closeCenter(cards)+`<div class="ac-s
       if(!fd.has('confirmed'))throw new Error(tr('أكد الاستلام والعد الفعلي أولا.','Confirm actual collection and count first.'));
       await mutation('/api/cash-bags/'+encodeURIComponent(bag.id)+'/count',{received_cash_halalas:cents(fd.get('cash')),card_halalas:cents(fd.get('card')),reference:fd.get('reference'),note:fd.get('note')||'',confirmed:true});
       form??=document.querySelector('#modal-body form');
-      if(host.accountingSession!==session||document.querySelector('#modal-body form')!==form)return;
+      if(host.accountingSession!==options.accountingSession||document.querySelector('#modal-body form')!==form)return;
       closeModal();await load();resumeClosure(form);
     });
   }

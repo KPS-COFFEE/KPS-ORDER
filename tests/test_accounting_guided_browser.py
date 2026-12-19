@@ -43,9 +43,9 @@ def test_guided_shift(brand,lang,width):
             ]}:path.includes('options')?options:path.includes('manager-cards')?{cards:[card]}:{bags:[bag]}),
             mutation:async (path,body)=>{
               writes.push([path,body]);
-              if(path.endsWith('/count'))Object.assign(bag,{count_id:'ref01',received_cash_halalas:body.received_cash_halalas,counted_at:day+'T10:00:00Z'});
+              if(path.endsWith('/count'))Object.assign(bag,{count_id:'ref01',card_halalas:body.card_halalas,received_cash_halalas:body.received_cash_halalas,counted_at:day+'T10:00:00Z'});
               if(path.endsWith('/approve-balance'))Object.assign(driver,{balance_approved:true,revision:2});
-              if(path.endsWith('/receive-cash')){driver.cash_recorded=true;card.ready=true;}
+              if(path.endsWith('/receive-cash')){driver.cash_recorded=true;driver.channels_matched=true;driver.cash_received_halalas=body.cash_received_halalas;card.ready=true;}
               if(path.endsWith('/approve-day')){card.daily_complete=true;card.approved_day={id:'report'};}
             }});
           window.fixture={driver,bag,card,options};
@@ -64,17 +64,32 @@ def test_guided_shift(brand,lang,width):
         submit.click()
         loc('dialog[open] [name=bank]').wait_for()
         assert page.evaluate('writes.length')==1
-        loc('dialog textarea').fill('reviewed')
+        assert not loc('dialog textarea').evaluate('el=>el.required')
+        loc('dialog [name=bank]').fill('21')
+        loc('dialog [name=cash_due]').fill('9')
+        assert loc('dialog textarea').evaluate('el=>el.required')
+        submit.click()
+        assert page.evaluate('writes.length')==1
+        loc('dialog [name=bank]').fill('20')
+        loc('dialog [name=cash_due]').fill('10')
         submit.click()
         assert loc('dialog[open] [name=cash_received]').input_value()=='10.00'
         assert page.evaluate('writes.length')==2
-        loc('dialog textarea').fill('received')
+        assert page.evaluate("writes[1][1].note.endsWith('ref01')")
+        for field,changed in [('cash_received','11'),('receipt_reference','wrong'),('received_on','2026-12-17')]:
+            control=loc(f'dialog [name={field}]')
+            original=control.input_value()
+            control.fill(changed)
+            assert loc('dialog textarea').evaluate('el=>el.required')
+            control.fill(original)
+            assert not loc('dialog textarea').evaluate('el=>el.required')
         submit.click()
         loc('[data-day-approve]:enabled').wait_for()
         assert not loc('dialog[open]').count()
         assert page.evaluate('writes[2][1].expected_revision')==2
         loc('[data-guide] button').click()
-        loc('dialog textarea').fill('approved')
+        assert page.evaluate("writes[2][1].note.endsWith('ref01')")
+        assert not loc('dialog textarea').evaluate('el=>el.required')
         submit.click()
         loc('.ac-day-report').wait_for()
         assert page.evaluate('writes.length')==4
