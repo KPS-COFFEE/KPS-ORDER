@@ -82,7 +82,7 @@ def test_customer_request_persists_in_manager_inbox_until_decision(sms_browser_a
         assert dialog.evaluate('(el)=>el.scrollWidth<=el.clientWidth+1')
         manager_page.screenshot(path=str(ARTIFACTS/f'manager-request-{lang}-{width}.png'),full_page=True)
         approval.locator('button[value=approve]').click()
-        expect(dialog.locator('.intervention-state')).to_have_text('تم الاعتماد')
+        expect(dialog.locator('.intervention-state')).to_have_text('تم الاعتماد' if lang=='ar' else 'Approved')
         page.locator('.amend-dialog [data-close]').click();open_customer()
         expect(page.locator('.service-request h3')).to_contain_text('تمت المعالجة' if lang=='ar' else 'Processed')
         with db.tx() as c:
@@ -94,3 +94,4 @@ def test_customer_request_persists_in_manager_inbox_until_decision(sms_browser_a
         assert not errors and not manager_errors
     finally:
         ctx.close();manager_ctx.close()
+

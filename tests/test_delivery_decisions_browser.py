@@ -54,7 +54,7 @@ def test_manager_resolves_unassigned_order(live_app,chromium_browser,lang,decisi
             expect(approval.locator('button[value=approve]')).to_be_visible()
             approval.locator('[name=note]').fill('TEST manager confirmed unable to fulfill before acceptance')
             approval.locator('button[value=approve]').click()
-            expect(dialog.locator('.intervention-state')).to_have_text('تم الاعتماد')
+            expect(dialog.locator('.intervention-state')).to_have_text('تم الاعتماد' if lang=='ar' else 'Approved')
             dialog.locator('[data-close]').click()
             page.locator('#modal-close').click()
         expect(page.locator('#modal')).not_to_be_visible(timeout=20000)
@@ -73,4 +73,5 @@ def test_manager_resolves_unassigned_order(live_app,chromium_browser,lang,decisi
             assert response.json()['detail']['code']=='STAFF_PERMISSION_FORBIDDEN'
         assert not errors
     finally:ctx.close()
+
 

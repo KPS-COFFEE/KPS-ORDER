@@ -57,7 +57,7 @@ def test_account_addresses_filters_reorder_and_mobile_layout(live_app,engine,lan
         price=next(p['price_halalas'] for p in current['products'] if p['id']=='kps-01')
         assert price==before['items'][0]['unit_price_halalas']+100
         page.locator('#checkout-button').click();expect(page.locator('#confirm-dialog')).to_be_visible()
-        page.locator('#confirm-dialog [data-close]').click()
+        page.locator('#confirm-dialog .dialog-header [data-close]').click()
         # A new stock stop blocks checkout on the next current quote.
         with db.tx() as c:c.execute("UPDATE products SET settings=settings||'{\"enabled\":false}'::jsonb WHERE id='kps-01'")
         page.locator('#orders-button').click();page.locator('[data-order-filter=history]').click();page.locator('[data-reorder]').click()
@@ -66,3 +66,4 @@ def test_account_addresses_filters_reorder_and_mobile_layout(live_app,engine,lan
         with db.tx() as c:assert c.execute('SELECT count(*) n FROM orders').fetchone()['n']==1
         assert not errors
         context.close();browser.close()
+

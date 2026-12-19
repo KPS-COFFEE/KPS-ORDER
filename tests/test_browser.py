@@ -342,7 +342,7 @@ def test_real_preview_responsive_colors_restriction_banner_and_missing_otp(live_
                                               headers={**headers, 'Idempotency-Key': 'browser-banner-disable-0001'}, data={'active': False})
         assert disabled.ok, disabled.text()
         page.reload()
-        expect(page.locator('#banner-content')).to_contain_text('اطلب مباشرة من KPS COFFEE')
+        expect(page.locator('#banner-content')).to_have_text('KPS COFFEE')
         expect(page.locator('#banner-content')).not_to_contain_text('اختبار واجهة')
         assert not errors and not owner_errors, (errors, owner_errors)
     finally:
@@ -1150,5 +1150,6 @@ def test_real_created_brand_storefront_identity_empty_catalog_and_draft_isolatio
             'physical_device_test':False,'real_external_sms_verification':False},indent=2))
     finally:
         context.close();owner_context.close()
+
 
 

@@ -61,7 +61,8 @@ def test_terminal_pending_request_has_real_review_action_and_preserves_original_
         assert dialog.locator('[data-terminal-request-decision]').count()==0
         assert dialog.evaluate('(el)=>el.scrollWidth<=el.clientWidth+1')
         page.screenshot(path=str(ARTIFACTS/f'terminal-request-{who}-{lang}-{width}.png'),full_page=True)
-        assert any('/assets/order-amendments.js?v=20261101-terminal-customer-review1' in url for url in reads)
+        shipped_actions = re.search(r'<script src="(/assets/order-amendments\.js\?v=[^"]+)"', (Path(__file__).resolve().parents[1]/'public/ops.html').read_text()).group(1)
+        assert any(url.endswith(shipped_actions) for url in reads)
         shipped_ops = re.search(r'<script src="(/ops\.js\?v=[^"]+)"', (Path(__file__).resolve().parents[1]/'public/ops.html').read_text()).group(1)
         assert any(shipped_ops in url for url in reads)
         assert sale_records(oid)==before
@@ -70,3 +71,4 @@ def test_terminal_pending_request_has_real_review_action_and_preserves_original_
             assert event['actor_id']=='ops-'+who and event['details']['request_id']==rid
         assert not errors
     finally:context.close()
+

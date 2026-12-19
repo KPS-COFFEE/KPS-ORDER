@@ -60,7 +60,8 @@ def test_roster_fuel_pending_distinct_from_refuel_requirement():
 
 def test_available_requires_observed_assignment_checks_for_branch(monkeypatch):
     from app import operations
-    c=Mock();s={'id':'s','brand_id':'kps','vehicle_log':{},'available':True}
+    c=Mock();s={'id':'s','brand_id':'kps','branch_ids':['b'],'vehicle_log':{},'available':True}
+    c.execute.return_value.fetchall.return_value=[{'id':'b','city':'الدمام'}]
     c.execute.return_value.fetchone.side_effect=[s,None]
     guard=Mock(side_effect=HTTPException(409,'manager unavailable'))
     monkeypatch.setattr(operations,'observe_driver_shift',guard)
@@ -68,3 +69,4 @@ def test_available_requires_observed_assignment_checks_for_branch(monkeypatch):
     guard.assert_called_once_with(c,s,{'brand_id':'kps','branch_id':'b'})
     c.execute.return_value.fetchone.side_effect=[s,None];guard.side_effect=None
     assert driver_readiness.describe(c,roster())==('available','none',['b'])
+
