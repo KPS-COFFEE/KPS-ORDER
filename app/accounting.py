@@ -877,6 +877,35 @@ def driver_settlements(kind:Literal['driver','manager']='driver',user=Depends(ac
         return safe({'settlements': result})
 
 
+def verify_count_confirmation(c, row, previous, body, receipt):
+    """A generated audit note is valid only for this driver's unique, unchanged count."""
+    prefix = 'تأكيد مطابق للجرد · '
+    if not body.note.startswith(prefix):
+        return
+    values = driver_settlement_values(row['snapshot'], previous)
+    bags = c.execute("""SELECT b.driver_id,b.declared_cash_halalas,b.declared_card_halalas,
+        n.id,n.created_at,n.received_cash_halalas,n.card_halalas,r.received_halalas AS custody_cash
+        FROM central_workday_legs leg JOIN driver_cash_bags b ON b.workday_id=leg.workday_id
+        LEFT JOIN driver_cash_bag_counts n ON n.bag_id=b.id
+        LEFT JOIN shared_driver_closure_receipts r ON r.declaration_id=b.declaration_id
+        WHERE leg.shift_id=%s AND NOT EXISTS (SELECT 1 FROM shared_driver_closure_returns t
+          WHERE t.declaration_id=b.declaration_id)
+        AND NOT EXISTS (SELECT 1 FROM central_workday_legs other
+          WHERE other.workday_id=leg.workday_id AND other.shift_id<>leg.shift_id)""",
+        (row['shift_id'],)).fetchall()
+    bag = bags[0] if len(bags)==1 else None
+    if (row['kind']!='driver' or not bag or not bag['id'] or bag['driver_id']!=row['user_id']
+            or body.note!=prefix+str(bag['id']) or values['cash_recorded']
+            or values['balance_approved']!=receipt
+            or not (bag['received_cash_halalas']==bag['declared_cash_halalas']==values['cash_due_halalas']==values['system_cash_halalas'])
+            or not (bag['card_halalas']==bag['declared_card_halalas']==values['bank_halalas']==values['system_bank_halalas'])
+            or bag['custody_cash'] not in (None,bag['received_cash_halalas'])
+            or (receipt and (body.cash_received_halalas!=bag['received_cash_halalas']
+                or body.receipt_reference!=str(bag['id']) or body.received_on!=bag['created_at'].astimezone(TZ).date()))
+            or (not receipt and (body.bank_halalas!=bag['card_halalas'] or body.cash_due_halalas!=bag['received_cash_halalas']))):
+        fail('COUNT_CONFIRMATION_CHANGED','تعذر تأكيد التطابق. حدّث الشفت وراجع الجرد واكتب سبب أي فرق.',409)
+
+
 def save_driver_settlement(c, user, report_id, body, receipt=False):
     row = driver_settlement_scope(c, user, report_id)
     from .cash_bag_custody import require_report_receipt
@@ -903,6 +932,7 @@ def save_driver_settlement(c, user, report_id, body, receipt=False):
         or approved_treatment(c,report_id,previous['revision'])):
             fail('SETTLEMENT_FINAL', 'تم اعتماد استلام الكاش والتسوية نهائيًا.', 409)
     if revision != body.expected_revision: fail('SETTLEMENT_CHANGED', 'حدثت مراجعة أحدث؛ حدّث القائمة.', 409)
+    verify_count_confirmation(c,row,previous,body,receipt)
     if receipt:
         if previous and previous['cash_received_halalas'] is not None:fail('CASH_ALREADY_RECEIVED','تم تسجيل استلام الكاش سابقًا.',409)
         # Actual receipt date is independent of operational day and approval time.

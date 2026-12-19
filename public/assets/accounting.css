@@ -313,3 +313,9 @@
 #page-heading #accounting-brand{width:auto;max-width:100%;min-width:10rem;flex:0 1 14rem;font-weight:700}
 @media(max-width:640px){#page-heading #accounting-brand{flex-basis:100%}}
 
+
+.accounting .ac-manager-card .ac-guide-button {
+  width:100%; min-height:46px; white-space:normal; overflow-wrap:anywhere;
+  margin-block:8px; padding:12px; line-height:1.6;
+  color:white; background:#235945; border-radius:12px;
+}

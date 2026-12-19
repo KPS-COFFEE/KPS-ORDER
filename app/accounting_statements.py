@@ -231,6 +231,7 @@ def statement(c,user,ds,de,bids,bs,driver_id='',lang='ar',manager_shift_id=''):
         notes.extend(e['note'] for e in history)
         item['notes']+='\n'.join(x for x in notes if x)+'\n'
         details.append(dict(id=r['id'],shift_id=r['shift_id'],manager_shift_id=r['manager_shift_id'],
+            shift_no=r.get('shift_no'),daily_approval_id=approvals.get(r['manager_shift_id']),
             driver_id=r['user_id'],driver=r['driver_name'],day=r['day'],variance_pending=pending,variance_confirmation=confirmation,**v))
     from .cash_bag_custody import summarize
     custody=summarize([review for detail in details for review in detail.get('cash_bag_custody_reviews',[])])
@@ -537,6 +538,8 @@ def approve_day(c,user,manager_shift_id,note):
     # Snapshot is generated in the same transaction as approval and never edited.
     report=statement(c,user,ds,de,[b['id'] for b in bs],bs,manager_shift_id=manager_shift_id)
     identifier=db.new_id('acd_')
+    for entry in report.get('settlements', []):
+        entry['daily_approval_id']=identifier
     for item in report['rows']:
         if item.get('closure_count'):
             item['approved_closure_count']=item['closure_count']
