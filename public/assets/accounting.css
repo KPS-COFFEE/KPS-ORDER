@@ -282,3 +282,8 @@
 .accounting .cc-period input{background:#fff;color:#153b33;border:1px solid #92afa6;border-radius:10px;padding:6px}
 .accounting .cc-panel>.cc-next{margin-top:12px}
 @media(max-width:950px){.accounting .cc-period{grid-template-columns:repeat(2,minmax(0,1fr))}.accounting .cc-period input{font-size:13px;padding:3px}}
+.ac-manager-title{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .8rem;overflow-wrap:anywhere}
+.ac-manager-title .ac-driver-count{display:inline-flex;align-items:center;gap:.5rem;padding:.25rem .65rem;border:1px solid #9acabd;border-radius:.7rem;background:#e7f6f1;color:#104a3d;font-size:.94rem;line-height:1.5}
+.ac-driver-count bdi{font-size:1.25rem;font-weight:800;font-variant-numeric:tabular-nums}
+#page-heading #accounting-brand{width:auto;max-width:100%;min-width:10rem;flex:0 1 14rem;font-weight:700}
+@media(max-width:640px){#page-heading #accounting-brand{flex-basis:100%}}

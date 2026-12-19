@@ -39,6 +39,8 @@ def test_accountant_card_cash_first_then_paper_and_saved_report(live_app,chromiu
         if lang=='en':page.get_by_role('button',name='English',exact=True).click()
         page.locator('[data-ac=settlements]').click()
         card=page.locator('[data-manager-card=browser-statement-manager]')
+        expect(card.locator('summary [data-driver-count]')).to_be_visible()
+        expect(card.locator('summary [data-driver-count] bdi')).to_have_text('1')
         expect(card).to_be_visible();card.locator('> summary').click();expect(card.locator('[data-day-approve]')).to_be_disabled()
         expect(card.locator('.ac-shift-progress progress')).to_have_attribute('value', '0')
         expect(card).not_to_contain_text('بانتظار الورقة')
@@ -167,3 +169,4 @@ def test_variance_requires_evidenced_independent_treatment(live_app,chromium_bro
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         assert not errors
     finally:context.close()
+

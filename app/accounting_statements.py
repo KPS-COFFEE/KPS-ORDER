@@ -316,6 +316,11 @@ def manager_scope(user, bids, manager_shift_ids=None):
     return q, args
 
 
+def distinct_driver_count(children):
+    """Count staff once per manager duty, regardless of bags, reports or repeat shifts."""
+    return len({child['user_id'] for child in children})
+
+
 def manager_cards(c,user,bids,manager_shift_ids=None,*,page_size=None,offset=0,day_range=None):
     from .accounting import driver_settlement_values,variance_confirmation,cash_correction_requests,can_request_cash_correction,TZ
     from .catalog import normalize_city
@@ -390,7 +395,7 @@ def manager_cards(c,user,bids,manager_shift_ids=None,*,page_size=None,offset=0,d
     # Show the precise missing driver record and its owner, rather than an
     # unexplained disabled day-approval button. Match by manager id, never clock date.
     children=defaultdict(list)
-    for child in c.execute("""SELECT s.id,s.shift_no,s.manager_shift_id,s.status,(to_jsonb(s)->>'staffing_ended_at')::timestamptz staffing_ended_at,
+    for child in c.execute("""SELECT s.id,s.user_id,s.shift_no,s.manager_shift_id,s.status,(to_jsonb(s)->>'staffing_ended_at')::timestamptz staffing_ended_at,
       s.branch_ids,s.delivery_window_snapshot,s.scheduled_end_at,s.closed_at shift_closed_at,u.display_name driver_name
       FROM shifts s JOIN users u ON u.id=s.user_id WHERE s.kind='driver' AND s.brand_id=%s
       AND s.manager_shift_id=ANY(%s) ORDER BY s.opened_at,s.id""",(user['brand_id'],list(groups))).fetchall():
@@ -398,7 +403,11 @@ def manager_cards(c,user,bids,manager_shift_ids=None,*,page_size=None,offset=0,d
     for group in groups.values():
         reported={r['shift_id'] for r in group['drivers']}
         group['pending_drivers']=[]
-        for child in children[group['id']]:
+        linked = children[group['id']]
+        group['distinct_driver_count'] = distinct_driver_count(linked)
+        for child in linked:
+            # Keep the existing pending-driver response free of extra identifiers.
+            child.pop('user_id')
             if child['status']=='closed' and child['id'] in reported:continue
             # Submitted is not financially closed. Once physical duty has ended,
             # its missing financial report belongs to accounting, not another
@@ -567,3 +576,4 @@ def outstanding_work(c, user, bids):
             work.append({'id': report['manager_shift_id'], 'driver': report['driver_name'],
                          'day': report['day'], 'due': values.get('followup_due_on')})
     return work
+

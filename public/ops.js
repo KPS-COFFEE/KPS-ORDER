@@ -681,10 +681,33 @@
     const accountingApi=(path,options={})=>api(path,{...options,brand});
     const accountingMutation=async(path,body,button)=>{const result=await mutation(path,body,button,{brand});refreshAccountingWork(true);return result;};
     state.accountingViews??={};const viewKey=[state.user.id,brand||state.user.brand_id,state.page].join(':');const view=state.accountingViews[viewKey]??={};
-    await window.KPSAccounting.open({view,api:accountingApi,mutation:accountingMutation,tr,esc,money,heading,modal,closeModal,cents,csrf:state.csrf,user:state.user,lang:state.lang,brand,initialStatement:state.page==='driverStatements',openSharedAccounting:sharedDriverAccountingInbox,openSharedDriverClosure:shiftDetail,openSharedManagerClosure:sharedManagerClosure});
-    if(can('accounting_review')||['owner','delivery_manager'].includes(state.user.role))$('#page-heading').insertAdjacentHTML('beforeend',financialCasesButton(brand));
-    if(brands.length>1){const select=document.createElement('select');select.setAttribute('aria-label',tr('براند المحاسبة','Accounting brand'));for(const b of brands){const option=document.createElement('option');option.value=b.id;option.textContent=b.name;option.selected=b.id===brand;select.append(option);}select.onchange=async()=>{if($('#modal').open||state.busy.size){select.value=brand;return;}state.accountingBrand=select.value;await accounting();};$('#page-heading').append(select);}
-if(can('accounting_review'))$('#page-heading').insertAdjacentHTML('beforeend',`<button data-action="shared-driver-inbox">${esc(tr('التقفيلات المشتركة — توزيع المحاسبة','Shared closures — accounting allocation'))}</button><button data-action="float-register">${esc(tr('اعتماد عهد السائقين','Approve driver floats'))}</button>`);}
+    // Keep every accounting action inside heading's cached markup. Repeated
+    // reads must never append controls to a previously rendered heading.
+    function accountingHeading(title,subtitle){
+      const review=can('accounting_review');
+      let actions=review||['owner','delivery_manager'].includes(state.user.role)?financialCasesButton(brand):'';
+      if(brands.length>1){
+        const choices=brands.map(b=>`<option value="${esc(b.id)}" ${b.id===brand?'selected':''}>${esc(b.name)}</option>`).join('');
+        actions+=`<select id="accounting-brand" aria-label="${esc(tr('براند المحاسبة','Accounting brand'))}">${choices}</select>`;
+      }
+      if(review)actions+=`<button data-action="shared-driver-inbox">${esc(tr('التقفيلات المشتركة — توزيع المحاسبة','Shared closures — accounting allocation'))}</button><button data-action="float-register">${esc(tr('اعتماد عهد السائقين','Approve driver floats'))}</button>`;
+      heading(title,subtitle,actions);
+      const select=$('#accounting-brand');
+      if(!select)return;
+      const current=brand||state.user.brand_id;
+      select.value=current;
+      select.onchange=async()=>{
+        const next=select.value;
+        if($('#modal').open||state.busy.size||state.loading||!brands.some(b=>b.id===next)){select.value=current;return;}
+        if(next===current)return;
+        select.disabled=true;
+        state.accountingBrand=next;
+        try{await loadPage();}
+        finally{if(select.isConnected){select.disabled=false;select.value=state.accountingBrand||current;}}
+      };
+    }
+    await window.KPSAccounting.open({view,api:accountingApi,mutation:accountingMutation,tr,esc,money,heading:accountingHeading,modal,closeModal,cents,csrf:state.csrf,user:state.user,lang:state.lang,brand,initialStatement:state.page==='driverStatements',openSharedAccounting:sharedDriverAccountingInbox,openSharedDriverClosure:shiftDetail,openSharedManagerClosure:sharedManagerClosure});
+  }
   async function linkedEmployeeFollowup(id,brand){const actorId=state.user.id;await window.KPSEmployeeTickets.open({api:(path,options={})=>scopedApi(path,{...options,brand}),mutation:(path,body,button)=>mutation(path,body,button,{brand}),tr,esc,heading,modal,closeModal,user:state.user,lang:state.lang,linkedOnly:true,initialTicket:id,active:()=>state.user?.id===actorId});}
   async function employeeTickets(){const pageLoad=arguments[0]||null,api=pageReadApi(pageLoad);const employeeId=state.user.id;await window.KPSEmployeeTickets.open({api,mutation,tr,esc,heading,modal,closeModal,user:state.user,lang:state.lang,active:()=>state.user?.id===employeeId&&state.page==='employeeTickets'});}
   function restricted() {
@@ -3611,3 +3634,4 @@ heading(tr('السائقون','Drivers'),tr('إدارة الموظف وفروع�
   setTimeout(()=>driverChecks.refresh(),1500);
   init();
 })();
+
