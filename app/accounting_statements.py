@@ -176,7 +176,7 @@ def statement(c,user,ds,de,bids,bs,driver_id='',lang='ar',manager_shift_id=''):
             daily[identifier,day]=dict(driver_id=identifier,driver=name,day=day,label=name,
                 completed_orders=0,bank=0,cash_due=0,cash_received=0,pending_cash=0,shortage=0,surplus=0,pending_shortage=0,pending_surplus=0,
                 violations=0,traffic=0,notes='',incident_notes='',traffic_notes='',adjustments='',
-                pending_balance=0,pending_receipt=0,closure_count=0,manager='',status=('No recorded closure' if en else 'لا توجد تقفيلة مسجلة'),
+                driver_settled_count=0,pending_balance=0,pending_receipt=0,closure_count=0,manager='',status=('No recorded closure' if en else 'لا توجد تقفيلة مسجلة'),
                 outstanding_receivable_halalas=0,outstanding_payable_halalas=0,unresolved_channel_count=0,approved_closure_count=0,approval_references='')
             daily[identifier,day].update(system_total=0,refund_cash=0,refund_card=0,shift_references='',branch_names='')
     # Delivered order IDs are selected once across all tasks, avoiding duplicate
@@ -222,6 +222,8 @@ def statement(c,user,ds,de,bids,bs,driver_id='',lang='ar',manager_shift_id=''):
             item['adjustments']+=f"{confirmation['actor_name']} · {confirmation['created_at'].astimezone(TZ).strftime('%Y/%m/%d %H:%M')} · {confirmation['details'].get('action_taken','')} · {confirmation['details'].get('reason','')}\n"
         item['pending_balance']+=int(not v['balance_approved']);item['pending_receipt']+=int(not v['cash_recorded'])
         item['closure_count']+=1
+        if v['financially_complete'] and v['period_approval_allowed'] and not pending:
+            item['driver_settled_count']+=1
         if r['manager_shift_id'] in approvals:
             item['approved_closure_count']+=1
             reference=approvals[r['manager_shift_id']]
@@ -261,6 +263,12 @@ def statement(c,user,ds,de,bids,bs,driver_id='',lang='ar',manager_shift_id=''):
         item['approval_status']=(('No recorded closure' if en else 'لا توجد تقفيلة مسجلة') if not item['closure_count'] else ('Manager-day approval saved' if en else 'اعتماد يوم المدير محفوظ') if item['approved_closure_count']==item['closure_count'] else ('Some manager days await approval' if en else 'بعض أيام المدير بانتظار الاعتماد') if item['approved_closure_count'] else ('Awaiting manager-day accounting approval' if en else 'بانتظار اعتماد المحاسبة ليوم المدير'))
         if item['closure_count']:
             item['status']=('Review approved — outstanding under follow-up' if en else 'المراجعة معتمدة — مبلغ مستحق تحت المتابعة') if item['outstanding_receivable_halalas'] or item['outstanding_payable_halalas'] else ('Channel difference under review' if en else 'فرق الكاش والشبكة تحت المراجعة') if item['unresolved_channel_count'] else ('Pending balance' if en else 'بانتظار الموازنة') if item['pending_balance'] else ('Pending cash' if en else 'بانتظار الكاش') if item['pending_receipt'] else ('Variance pending confirmation' if en else 'فرق بانتظار تأكيد المحاسب') if item['pending_shortage'] or item['pending_surplus'] else ('Cash and recorded-card review approved' if en else 'مراجعة الكاش والشبكة المسجلة معتمدة')
+            if item['driver_settled_count']==item['closure_count']:
+                item['status']='Driver settled' if en else 'تسوية السائق مكتملة'
+                if not item['approved_closure_count']:
+                    item['approval_status']='Manager review pending separately' if en else 'مراجعة المدير مستقلة بانتظار الاعتماد'
+            elif item['driver_settled_count']:
+                item['status']=('Settled shifts' if en else 'شفتات السائق المكتملة')+f" {item['driver_settled_count']} / {item['closure_count']} · "+item['status']
     for duty in unfinished:
         item=daily[duty['driver_id'],duty['day']]
         item['status']=('Incomplete • pending shift report' if en else 'غير مكتمل • بانتظار تقرير شفت')

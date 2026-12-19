@@ -136,6 +136,12 @@ def view(c,user,day,legs):
                     user['id']!=day['user_id'] and all(row['manager_user_id']==user['id'] for row in declaration['expected_snapshot'])))
     if required and not approval and not returned:
         output.update(state='awaiting_manager_approval',staffing_finished=False,staffing_block_reason='awaiting_manager_approval')
+    if (output['can_allocate'] and not allocation and not returned and not treatment and
+            output['staffing_finished'] and (not required or approval)):
+        plan = exact_count_plan(declaration,receipt,output['cash_bag'],legs)
+        if plan and all(c.execute("SELECT 1 FROM shifts WHERE id=%s AND (status='closed' OR staffing_ended_at IS NOT NULL)",
+                                  (s['manager_shift_id'],)).fetchone() for _,s in legs):
+            output['exact_count_plan'] = plan
     if user['role']=='driver':
         if output['cash_bag']:
             for key in ['accounting_custody_difference_halalas','accounting_custody_card_difference_halalas','custody_review','accounting_custody_review_required']:output['cash_bag'].pop(key,None)
@@ -179,6 +185,7 @@ class AllocationLeg(ops.OperationBody):
 
 
 class Allocation(ops.OperationBody):
+    confirmed_count_id:str|None=Field(default=None,min_length=1,max_length=200)
     declaration_id:str
     receipt_id:str
     legs:list[AllocationLeg]=Field(min_length=1,max_length=2)
@@ -357,6 +364,62 @@ def return_declaration(sid:str,body:Return,request:Request,user=Depends(auth.cur
         return {**value,**view(c,user,day,legs)}
 
 
+def exact_count_plan(declaration, receipt, bag, legs):
+    """Return only an unambiguous allocation. Never net differences or prorate."""
+    if not declaration or not receipt or not bag or not bag.get('count_id'):
+        return None
+    if (receipt['declaration_id'] != declaration['id'] or bag['declaration_id'] != declaration['id']
+            or bag['workday_id'] != declaration['workday_id']
+            or not (bag['declared_cash_halalas'] == bag['received_cash_halalas']
+                    == receipt['received_halalas'] == declaration['cash_halalas'] - declaration['retained_halalas'])
+            or not (bag['declared_card_halalas'] == bag['card_halalas'] == declaration['card_halalas'])):
+        return None
+    sources = declaration['expected_snapshot']
+    if not sources or len(sources) != len(legs) or len({r['brand_id'] for r in sources}) != len(legs):
+        return None
+    shifts = {s['id']: s for _, s in legs}
+    if len(shifts) != len(legs) or set(shifts) != {r['shift_id'] for r in sources}:
+        return None
+    if any(type(r.get(k)) is not int or r[k] < 0 for r in sources
+           for k in ('expected_halalas','expected_card_halalas','permanent_float_halalas')):
+        return None
+    if (sum(r['expected_halalas'] for r in sources) != declaration['cash_halalas']
+            or sum(r['expected_card_halalas'] for r in sources) != declaration['card_halalas']
+            or sum(r['permanent_float_halalas'] for r in sources) != declaration['retained_halalas']):
+        return None
+    result = []
+    for source in sources:
+        s = shifts[source['shift_id']]
+        cash, retained = source['expected_halalas'], source['permanent_float_halalas']
+        if (cash < retained or s['brand_id'] != source['brand_id'] or s['user_id'] != bag['driver_id']
+                or s['status'] != 'submitted' or not s.get('staffing_ended_at')):
+            return None
+        result.append(dict(shift_id=s['id'], counted_halalas=cash, received_halalas=cash-retained,
+                           retained_halalas=retained, receipt_difference_halalas=0,
+                           terminal_total_halalas=source['expected_card_halalas'],
+                           evidence=f"جرد {bag['count_id']} · استلام {receipt['id']} · شفت {s['id']}"))
+    return dict(confirmed_count_id=bag['count_id'],declaration_id=declaration['id'],receipt_id=receipt['id'],
+                confirmed=True,legs=result,reason=f"تأكيد مطابقة الجرد {bag['count_id']} مع سجل كل براند")
+
+
+def settle_confirmed_driver(c, principal, report_id, line, count, reason):
+    """Use the ordinary settlement controls in the allocation transaction."""
+    from .accounting import DriverBalanceApproval, DriverCashReceipt, save_driver_settlement, TZ
+    from .order_financial_cases import guard_financial_closure
+    if not accounting(principal):
+        raise db.error(403,'SHARED_ACCOUNTANT_REQUIRED','تحتاج صلاحية مراجعة المحاسبة لكل براند.')
+    guard_financial_closure(c,shift_id=line.shift_id)
+    balance = DriverBalanceApproval(expected_revision=0,bank_halalas=line.terminal_total_halalas,
+                                    cash_due_halalas=line.received_halalas,note=reason)
+    saved = save_driver_settlement(c,principal,report_id,balance)
+    received = DriverCashReceipt(expected_revision=saved['revision'],cash_received_halalas=line.received_halalas,
+                                 received_on=count['counted_at'].astimezone(TZ).date(),
+                                 receipt_reference=count['count_id'],note=reason)
+    event = save_driver_settlement(c,principal,report_id,received,receipt=True)
+    if not event['after']['channels_matched'] or not event['after']['financial_approval_allowed']:
+        raise db.error(409,'DRIVER_MATCH_CHANGED','لم تعد التقفيلة مطابقة. راجع المستندات قبل الحفظ.')
+
+
 def validate_allocation(declaration,receipt,rows,treatment=None):
     from .shift_reconciliation import meaningful_reason
     if any(not meaningful_reason(row.evidence) for row in rows):raise db.error(422,'SHARED_ALLOCATION_EVIDENCE','أدخل مرجع دليل واضح لكل براند؛ الأرقام وحدها لا تكفي.')
@@ -394,6 +457,18 @@ def allocate(sid:str,body:Allocation,request:Request,user=Depends(auth.current_u
             if approval_required and not approval and not legacy_released(legs):raise db.error(409,'SHARED_MANAGER_APPROVAL_PENDING','يلزم اعتماد مدير التوصيل للتقفيلة النهائية قبل الإقفال.')
             from .cash_bags import allocation_count
             allocation_count(c,declaration['id'])
+            if body.confirmed_count_id:
+                from .cash_bags import bag_view
+                count=bag_view(c,day['id'])
+                plan=exact_count_plan(declaration,receipt,count,legs)
+                if (treatment or not plan or plan!=body.model_dump() or
+                        c.execute('SELECT 1 FROM shared_driver_closure_returns WHERE declaration_id=%s',(declaration['id'],)).fetchone()):
+                    raise db.error(409,'DRIVER_MATCH_CHANGED','تغيّر الجرد أو الإسناد. حدّث التقفيلة وراجع الفرق.')
+                for _,shift in legs:
+                    card=ops.blind_closure.card_reconciliation(c,shift['id'],0,(shift.get('external_enbishan') or {}).get('card_halalas',0))
+                    source=next(r for r in declaration['expected_snapshot'] if r['shift_id']==shift['id'])
+                    if card['expected_card_halalas']!=source['expected_card_halalas']:
+                        raise db.error(409,'DRIVER_CARD_CHANGED','تغير سجل الشبكة بعد التصريح. راجع الإثبات.')
             supplied,expected=validate_allocation(declaration,receipt,body.legs,treatment)
             validate_operational(c,user,legs)
             identifier=ops.uid();reports=[]
@@ -426,9 +501,12 @@ def allocate(sid:str,body:Allocation,request:Request,user=Depends(auth.current_u
                 c.execute("UPDATE shifts SET status='closed',closed_at=%s,staffing_ended_at=coalesce(staffing_ended_at,%s),approved_by=%s,exception_reason=%s,submission=%s WHERE id=%s",(receipt['created_at'],receipt['created_at'],user['id'],body.reason,db.json(values),s['id']))
                 from .reporting import create_snapshot
                 reports.append(create_snapshot(c,s['id'],user['id']))
+            if body.confirmed_count_id:
+                for (principal,shift),report_id in zip(legs,reports,strict=True):
+                    settle_confirmed_driver(c,principal,report_id,supplied[shift['id']],count,body.reason)
             db.audit(c,user['id'],'shared_driver.allocated','central_workday',day['id'],{'allocation_id':identifier,**body.model_dump(),'report_ids':reports})
             return {'allocation_id':identifier,'report_ids':reports}
-        value=db.idempotent(c,user['id'],request.headers.get('Idempotency-Key',''),'shared_driver.allocate:'+day['id'],body.model_dump(),perform)
+        value=db.idempotent(c,user['id'],request.headers.get('Idempotency-Key',''),'shared_driver.allocate:'+day['id'],body.model_dump(exclude_none=True),perform)
         output={**value,**view(c,user,day,legs)}
     from .reporting import generate_files
     for report in value['report_ids']:generate_files(report)
