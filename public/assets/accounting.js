@@ -209,6 +209,7 @@ window.KPSAccounting={async open(ctx){
         }catch{form.querySelector('#settlement-change-preview').textContent='';}};
         form.addEventListener('input',update);update();
       }
+      if(!bag)return;
       const currentForm=document.querySelector('#modal-body form');
       const note=currentForm.elements.note;
       const explain=()=>{
@@ -221,7 +222,7 @@ window.KPSAccounting={async open(ctx){
         }catch{}
         note.required=!same;
         currentForm.querySelector('#settlement-note-label').textContent=same?tr('ملاحظة اختيارية','Optional note'):
-          bag?tr('سبب الفرق أو التعديل (مطلوب)','Difference or edit reason (required)'):tr('ملاحظة الاعتماد أو سبب التعديل','Approval note or edit reason');
+          tr('سبب الفرق أو التعديل (مطلوب)','Difference or edit reason (required)');
         if(same)currentForm.querySelector('[type=submit]').textContent=receipt?tr('تأكيد استلام النقد المطابق','Confirm matching cash receipt'):tr('تأكيد الموازنة المطابقة','Confirm matching balance');
         else if(receipt)currentForm.querySelector('[type=submit]').textContent=title;
       };
