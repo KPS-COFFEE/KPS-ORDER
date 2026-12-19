@@ -23,42 +23,58 @@
     }
     const results = await Promise.allSettled(sources.map(([brand,,path]) => api(path, brand?.id)));
     if (!isCurrent()) return;
-    const groups = new Map(), failures = [];
+    const groups = new Map(), bank = [], failures = [];
+    // The delivery day rolls over at 04:00 Riyadh (UTC+3).
+    const serverDay = results.find((r,i)=>sources[i][1]==='work' && r.status==='fulfilled' && r.value.today)?.value.today;
+    const today = serverDay || new Date(Date.now()-3600000).toISOString().slice(0,10);
+    const badge = n => `<bdi class="aw-count">${esc(n)}</bdi>`;
+    const line = (title,n) => `<span>${esc(title)}</span>${badge(n)}`;
+    const card = (kind,title,rows) => `<section class="aw-card aw-${kind}"><h3>${esc(title)}</h3>${rows.join('')}</section>`;
+    const subtitle = title => `<p class="aw-note">${esc(title)}</p>`;
     const names = {work:['الشفتات والموازنات والبنك','Shifts, balances and bank'],cases:['معالجات الطلبات','Order cases'],
       floats:['العهد','Floats'],bags:['الأكياس','Bags'],drivers:['تقفيلات السائقين','Driver closures'],managers:['تقفيلات المديرين','Manager closures']};
     for (const [i,result] of results.entries()) {
       const [brand,key] = sources[i], label = brand?.name || brand?.id || tr('الأعمال المشتركة','Shared work');
-      const list = groups.get(label) || [];
-      groups.set(label,list);
+      const groupKey=brand?.id||'shared';
+      if(!groups.has(groupKey)) groups.set(groupKey,{label,rows:[],kind:brand?'brand':'shared'});
+      const list=groups.get(groupKey).rows;
       if (result.status === 'rejected') { failures.push(label+' · '+tr(...names[key])); continue; }
       const d = result.value;
       const target = (action,id='') => `data-action="accounting-work" data-work="${esc(action)}" data-brand="${esc(brand?.id||'')}" data-id="${esc(id)}"`;
       const counted = (action,title,count) => {
-        if (count) list.push(`<button class="quiet" ${target(action)}>${esc(title)} (${esc(count)})</button>`);
+        if (count) list.push(`<button class="quiet" ${target(action)}>${line(title,count)}</button>`);
       };
       const choices = (action,title,rows,describe) => {
         if (!rows.length) return;
-        list.push(`<details data-group="${esc((brand?.id||'')+'|'+title)}"><summary>${esc(title)} (${esc(rows.length)})</summary><ul class="ac-work-list">${rows.map(row =>
+        list.push(`<details data-group="${esc((brand?.id||'')+'|'+title)}"><summary>${line(title,rows.length)}</summary><ul class="ac-work-list">${rows.map(row =>
           `<li><button class="quiet" ${target(action,row.id)}>${esc(describe(row))}</button></li>`).join('')}</ul></details>`);
       };
       if (key === 'work') {
-        choices('shift',tr('شفتات وموازنات تحتاج استكمال أو اعتماد','Closures needing completion or approval'),
-          d.shifts, r => [r.day,r.manager,'#'+(r.shift_no||r.id)].join(' · '));
+        const describe = r => [r.day,r.manager,'#'+(r.shift_no||r.id)].join(' · ');
+        const current=d.shifts.filter(r=>r.day===today);
+        if(current.length) choices('shift',tr('شفتات اليوم المعلّقة','Today’s shifts'),current,describe);
+        else list.push(`<p class="aw-clear">${esc(tr('لا شفتات معلّقة لليوم','No pending shifts today'))}</p>`);
+        choices('shift',tr('شفتات سابقة معلّقة','Earlier shifts'),d.shifts.filter(r=>r.day && r.day<today),describe);
+        choices('shift',tr('شفتات أخرى','Other shifts'),d.shifts.filter(r=>!r.day || !(r.day<=today)),describe);
         choices('shift',tr('ذمم باقية للتحصيل أو السداد','Outstanding receivables or payables'),d.outstanding,
           r => [r.driver,r.day,r.due].filter(Boolean).join(' · '));
         choices('incident',tr('ملاحظات مفتوحة للمتابعة','Open incidents for follow-up'),d.incidents,
           r => [r.occurred_on,'#'+r.case_no].join(' · '));
+        const months=[];
         for(const row of d.months) {
           const month=row.month.slice(0,7);
-          list.push(`<button class="quiet" ${target('month',month)} data-branches="${esc(JSON.stringify(row.branch_ids))}">${esc(tr('مراجعة وإقفال الشهر','Review and close month'))} · ${esc(month)}</button>`);
+          months.push(`<button class="quiet" ${target('month',month)} data-branches="${esc(JSON.stringify(row.branch_ids))}">${esc(tr('مراجعة وإقفال الشهر','Review and close month'))} · ${esc(month)}</button>`);
         }
+        if(months.length) list.push(`<details data-group="${esc(groupKey)}|months"><summary>${line(tr('إقفال الأشهر','Month-end close'),months.length)}</summary>${months.join('')}</details>`);
         const labels={receipts:['إثباتات وصول بنك تنتظر قرارًا مستقلًا','Bank receipts awaiting independent review'],collection:['تحصيلات شبكة تحتاج إسنادًا لدفعة','Card collections awaiting allocation'],
           refund:['مرتجعات شبكة تحتاج إسنادًا لدفعة','Card refunds awaiting allocation'],
           batches:['دفعات تنتظر اعتمادًا أو وصول البنك','Batches awaiting approval or bank receipt'],
           lines:['حركات بنك تنتظر المراجعة','Bank lines awaiting review']};
+        const bankRows=[];
         for(const [kind,row] of Object.entries(d.bank||{})) {
-          if(row.count) list.push(`<button class="quiet" ${target('bank',row.oldest_day||'')}>${esc(tr(...labels[kind]))} (${esc(row.count)})</button>`);
+          if(row.count) bankRows.push(`<button class="quiet" ${target('bank',row.oldest_day||'')}>${line(tr(...labels[kind]),row.count)}</button>`);
         }
+        if(bankRows.length) bank.push(`<div class="aw-bank-group"><strong>${esc(label)}</strong>${bankRows.join('')}</div>`);
       } else if (key === 'cases') {
         choices('order',tr('طلبات تحتاج معالجة مالية أو استرداد','Orders needing financial treatment or refund'),
           d.cases.filter(r=>r.financial_case && r.financial_case.status!=='resolved'),r=>r.order_no||r.id);
@@ -73,15 +89,22 @@
         choices('bag-review',tr('فروق جرد تحتاج معالجة أو متابعة','Custody differences needing follow-up'),
           d.bags.filter(r=>r.count_id),bagLabel);
       } else {
-        counted('shared',tr(...names[key]),d.workdays.length);
+        const waiting=d.workdays.filter(r=>!r.allocation);
+        const allocated=d.workdays.filter(r=>r.allocation && !r.receipt_accounting_review?.financially_complete);
+        counted('shared',tr(...names[key])+' · '+tr('بانتظار التوزيع','Awaiting allocation'),waiting.length);
+        counted('shared',tr(...names[key])+' · '+tr('متابعة بعد التوزيع','Follow-up after allocation'),allocated.length);
       }
     }
-    const work = [...groups].filter(([,rows])=>rows.length);
+    const work = [...groups.values()].filter(g=>g.rows.length);
     const heading = tr('شغلي المحاسبي','My accounting work');
-    const html = `<section class="notice ${work.length||failures.length?'warn':''}" aria-label="${esc(heading)}"><strong>${esc(heading)}</strong>
-      ${work.map(([label,rows])=>`<section><h3>${esc(label)}</h3>${rows.join(' ')}</section>`).join('')}
-      ${failures.length?`<p role="status">${esc(tr('تعذر التحقق من','Could not verify'))} ${esc(failures.join('، '))}</p>`:''}
-      ${!work.length&&!failures.length?`<p>${esc(tr('لا توجد إجراءات محاسبية معلقة في المصادر المعروضة.','No pending accounting actions in the displayed sources.'))}</p>`:''}</section>`;
+    const cards=work.map(g=>card(g.kind,g.label,g.rows));
+    if(bank.length) cards.push(card('bank',tr('مطابقة البنك','Bank matching'),[
+      subtitle(tr('لا تمنع إقفال الشفت. الأرقام تمثّل أعدادًا وليست مبالغ.','Separate from daily close. Counts, not amounts.')),...bank]));
+    const html = `<section class="aw-inbox" aria-label="${esc(heading)}">
+      <header><strong>${esc(heading)}</strong><span>${esc(tr('يوم التشغيل','Business day'))} <bdi>${esc(today)}</bdi></span></header>
+      ${failures.length?`<p class="aw-error" role="status">${esc(tr('تعذر التحقق من','Could not verify'))} ${esc(failures.join('، '))}</p>`:''}
+      ${cards.length?`<div class="aw-grid">${cards.join('')}</div>`:''}
+      ${!cards.length&&!failures.length?`<p>${esc(tr('لا توجد إجراءات محاسبية معلقة في المصادر المعروضة.','No pending accounting actions in the displayed sources.'))}</p>`:''}</section>`;
     if (host.dataset.workHtml !== html) {
       const opened = new Set([...host.querySelectorAll('details[open]')].map(el=>el.dataset.group));
       host.innerHTML = html;
@@ -92,3 +115,4 @@
   }
   window.KPSAccountingAlerts = {accountingOnly, refresh};
 })();
+

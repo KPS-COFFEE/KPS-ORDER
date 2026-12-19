@@ -211,11 +211,36 @@
 .accounting .ac-tabs>button:not(.ac-section-card){display:flex;align-items:center;justify-content:center;min-height:70px;background:#fff;color:#51463d;border:1px solid #e6ddd3;border-radius:14px;font-weight:650}
 @media(max-width:480px){.accounting .ac-tabs>button:not(.ac-section-card){min-height:64px}}
 
-#accounting-work-inbox { margin-block: .75rem; }
-#accounting-work-inbox h3 { margin-block: .55rem .25rem; }
-#accounting-work-inbox summary { cursor: pointer; padding-block: .45rem; }
-#accounting-work-inbox .ac-work-list { max-height: 16rem; overflow: auto; padding-inline-start: 1.5rem; }
-#accounting-work-inbox button { margin: .2rem; }
+/* Scoped accounting inbox. Each action keeps its own unit and brand. */
+#accounting-work-inbox{margin-block:12px 18px;container-type:inline-size}
+.aw-inbox{color:#233a34;font-size:14px;line-height:1.65}
+.aw-inbox>header{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px}
+.aw-inbox>header strong{font-size:18px}
+.aw-inbox>header span{font-size:13px;color:#515e5a}
+.aw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:12px;align-items:start}
+.aw-card{--ink-aw:#8e390a;--tint-aw:#fff2e3;min-width:0;border:1px solid #dfdfd9;border-radius:15px;overflow:hidden;background:#fff;box-shadow:0 2px 5px #17262006}
+.aw-card.aw-brand:nth-child(2){--ink-aw:#632d5d;--tint-aw:#f9edf6}
+.aw-card.aw-shared{--ink-aw:#116050;--tint-aw:#e6f5ef}
+.aw-card.aw-bank{--ink-aw:#214f89;--tint-aw:#ebf3ff}
+#accounting-work-inbox .aw-card h3{display:flex;align-items:center;gap:8px;background:var(--tint-aw);color:var(--ink-aw);font-size:15px;line-height:1.5;margin:0;padding:12px 14px;overflow-wrap:anywhere}
+.aw-card h3:before{content:"";width:5px;height:18px;background:currentColor;border-radius:5px;flex:none}
+.aw-card>:not(h3){border-top:1px solid #eeefec}
+#accounting-work-inbox .aw-card :is(button,summary){cursor:pointer;display:flex;align-items:center;text-align:start;gap:7px;width:100%;margin:0;min-width:0;min-height:46px;padding:10px 12px;border-radius:0;border-inline:none;border-bottom:none;background:white;color:#243934;font-size:13px;font-weight:600;line-height:1.65;white-space:normal;overflow-wrap:anywhere;box-shadow:none}
+.aw-card summary::-webkit-details-marker{display:none}
+.aw-card summary:before{content:"";width:6px;height:6px;flex:none;transform:rotate(45deg);border:solid var(--ink-aw);border-width:0 2px 2px 0;margin:0 2px 3px}
+.aw-card details[open]>summary:before{transform:rotate(225deg);margin-block:3px 0}
+#accounting-work-inbox .aw-card :is(button,summary):is(:focus-visible,:hover){background:var(--tint-aw);color:var(--ink-aw)}
+#accounting-work-inbox .aw-card :focus-visible{outline:2px solid var(--ink-aw);outline-offset:-3px}
+.aw-card :is(button,summary)>span{flex:1;min-width:0}
+.aw-count{flex:none;white-space:nowrap;background:var(--tint-aw);color:var(--ink-aw);font-size:15px;line-height:1.8;min-width:30px;padding:0 7px;border-radius:9px;text-align:center;font-weight:800;font-variant-numeric:tabular-nums}
+.aw-card p,.aw-bank-group>strong,.aw-error{display:block;padding:9px 12px;margin:0;font-size:13px}
+.aw-bank-group>strong{color:var(--ink-aw);padding-bottom:0}
+.aw-note{color:#445669}
+.aw-clear{color:#126047}
+.aw-error{color:#872414;background:#fff2ed;border-radius:10px;margin-bottom:10px}
+.aw-card .ac-work-list{list-style:none;margin:0;padding:0;max-height:14rem;overflow:auto;overscroll-behavior:contain}
+#accounting-work-inbox .aw-card .ac-work-list button{font-size:12px;font-weight:500;border-top:1px solid #eeefec}
+@container (min-width:500px) and (max-width:895px){.aw-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ac-manager-card summary .ac-next-action { grid-column: 1 / -1; margin: 0; }
 
 /* Closure workspace */
@@ -287,3 +312,4 @@
 .ac-driver-count bdi{font-size:1.25rem;font-weight:800;font-variant-numeric:tabular-nums}
 #page-heading #accounting-brand{width:auto;max-width:100%;min-width:10rem;flex:0 1 14rem;font-weight:700}
 @media(max-width:640px){#page-heading #accounting-brand{flex-basis:100%}}
+
