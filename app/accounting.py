@@ -1297,6 +1297,7 @@ def work_inbox(response: Response, user=Depends(access)):
     from . import manual_bank_matching
     response.headers['Cache-Control'] = 'no-store'
     with db.tx() as c:
+        today = service_hours.delivery_operational_date()
         bids = [row['id'] for row in branches(c, user)]
         scope, args = manager_scope(user, bids)
         shifts = c.execute("""
@@ -1329,7 +1330,8 @@ def work_inbox(response: Response, user=Depends(access)):
                 SELECT 1 FROM accounting_months a WHERE a.brand_id=%s AND a.month=active.month
                     AND a.branch_ids ? active.branch_id)
             GROUP BY month ORDER BY month
-        """, (user['brand_id'], bids, service_hours.delivery_operational_date(), user['brand_id'])).fetchall() if auth.has_permission(user, REVIEW) else []
+        """, (user['brand_id'], bids, today, user['brand_id'])).fetchall() if auth.has_permission(user, REVIEW) else []
         from .accounting_statements import outstanding_work
-        return safe({'shifts': shifts, 'bank': bank, 'incidents': incidents, 'months': months,
+        return safe({'today': today, 'shifts': shifts, 'bank': bank, 'incidents': incidents, 'months': months,
                      'outstanding': outstanding_work(c, user, bids)})
+
