@@ -31,9 +31,9 @@
         image.alt = english ? 'Cloud Cake with hot or iced coffee of the day. SAR 16 instead of SAR 22.'
           : 'كيكة الغيمة مع قهوة اليوم حار أو بارد، 16 ريال بدل 22 ريال';
         action.setAttribute('aria-label', english ? 'Order Cloud Cake' : 'اطلب الآن: كيكة الغيمة');
-        image.addEventListener('click', () => openProduct(product));
       }
-      ad.append(image, titleLight, action);
+      if (cloud) ad.append(image, action);
+      else ad.append(image, titleLight, action);
       container.className = 'kps-london-host';
       container.replaceChildren(ad);
       return true;
