@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = json.loads((Path(__file__).with_name('fixtures') / 'startup-baseline-4e4d781.json').read_text())
 IDENTITY = 'baseline-source-identity.json'
 PENDING = frozenset({
+    '20261224_delivery_close_mail.sql',
     '20261219_accounting_terminal_evidence.sql',
     '20261217_delivery_vehicle_review.sql',
     '141_interview_panel.sql',
@@ -250,6 +251,7 @@ def test_genuine_populated_baseline_upgrade_preserves_history_and_repeated_start
             assert c.execute(channel_query).fetchall() == before_channels
             assert c.execute("SELECT authentica_contract_hash,authentica_code_length FROM otp_challenges WHERE id='upgrade-legacy-otp'").fetchone() == {
                 'authentica_contract_hash': None, 'authentica_code_length': None}
+            assert c.execute("SELECT count(*) n FROM (SELECT brand_id,shift_id FROM delivery_close_mail GROUP BY brand_id,shift_id HAVING count(*)>1) dup").fetchone()["n"] == 0
             after_registry = c.execute('SELECT * FROM schema_migrations ORDER BY version').fetchall()
             assert [r for r in after_registry if r['version'] not in PENDING] == before_registry
             assert {r['version'] for r in after_registry} == {r['version'] for r in before_registry} | PENDING
@@ -291,3 +293,4 @@ def test_genuine_populated_baseline_upgrade_preserves_history_and_repeated_start
                 statement = sql.SQL('SELECT {} FROM {} WHERE id=%s').format(
                     sql.SQL(',').join(map(sql.Identifier, columns[table])), sql.Identifier(table))
                 assert c.execute(statement, (row['id'],)).fetchone() == row
+
