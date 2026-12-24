@@ -214,7 +214,7 @@ def test_v5_guest_email_invited_driver_one_collection_final_owner_report(v5_live
         contexts['guest'], pages['guest'] = customer_context, customer
         errors.append(customer_errors)
         customer.goto('/')
-        expect(customer.locator('.product-card:not([data-product-id="kps-london-cake-combo"]):not([data-product-id="kps-sahlab"]):not([data-product-id="kps-hot-chocolate"])')).to_have_count(31)
+        expect(customer.locator('.product-card:not([data-product-id="kps-london-cake-combo"]):not([data-product-id="kps-sahlab"]):not([data-product-id="kps-hot-chocolate"]):not([data-product-id="kps-cloud-cake-combo"])')).to_have_count(31)
         fonts['guest'] = _font_evidence(customer)
         if not customer.locator('#kps-service-options').evaluate('e=>e.open'): customer.locator('#kps-service-options').locator(':scope > summary').click()
         if not customer.locator('#kps-branch-options').evaluate('e=>e.open'): customer.locator('#kps-branch-options').locator(':scope > summary').click()
@@ -457,7 +457,7 @@ def test_v5_guest_email_invited_driver_one_collection_final_owner_report(v5_live
             response = context.request.get(base+'/api/reports/'+rid+'/renderings/v5/'+fmt)
             assert response.status == 200 and response.body() == contents
         customer.reload()
-        expect(customer.locator('.product-card:not([data-product-id="kps-london-cake-combo"]):not([data-product-id="kps-sahlab"]):not([data-product-id="kps-hot-chocolate"])')).to_have_count(31)
+        expect(customer.locator('.product-card:not([data-product-id="kps-london-cake-combo"]):not([data-product-id="kps-sahlab"]):not([data-product-id="kps-hot-chocolate"]):not([data-product-id="kps-cloud-cake-combo"])')).to_have_count(31)
         owner.reload()
         expect(owner.locator('#app-shell')).to_be_visible()
         owner.locator('[data-page=reports]').click()

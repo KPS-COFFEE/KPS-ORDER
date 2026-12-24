@@ -481,6 +481,8 @@ def apply_migrations(conn, seed=True, owner_decisions=True):
         london_campaign.apply(conn)
         from . import winter_drinks
         winter_drinks.apply(conn)
+        from . import cloud_cake
+        cloud_cake.apply(conn)
         apply_owner_display_decisions(conn)
         service_hours.apply_default_branch_hours(conn)
         service_hours.apply_default_delivery_hours(conn)
