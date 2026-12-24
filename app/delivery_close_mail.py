@@ -91,19 +91,26 @@ def compose(row, docs, address):
     s = row['snapshot']
     brand, sid = row['brand_id'], row['shift_id']
     shift = s['shift']
-    if (shift['brand_id'], shift['id'], shift['status'], shift['kind']) != (brand, sid, 'closed', 'manager'):
+    status = shift['status']
+    if status == 'submitted' and row.get('wid') and row.get('ended') and s.get('workday') == row['wid']:
+        status = 'closed'  # accepted operational close, never a financial mutation
+    if (shift['brand_id'], shift['id'], status, shift['kind']) != (brand, sid, 'closed', 'manager'):
         raise ValueError('scope')
     sender = email_delivery.normalize_email(os.environ['EMAIL_FROM'])
-    key = hashlib.sha256((brand+':'+sid).encode()).hexdigest()[:32]
+    key = hashlib.sha256((brand+':'+row.get('wid',sid)).encode()).hexdigest()[:32]
     msg = EmailMessage()
     msg['From'], msg['To'] = sender, address
     msg['Message-ID'] = f"<delivery-close-{key}@{sender.split('@')[1]}>"
     msg['Subject'] = f"إقفال التوصيل | {BRANDS[brand]} | {s['operational_date']} | {shift.get('shift_no') or sid}"
     totals = s['summary']
-    msg.set_content(f"""تقرير شفت مدير التوصيل المعتمد • {BRANDS[brand]}
+    msg.set_content(f"""تقرير إقفال التشغيل للتوصيل • {BRANDS[brand]}
 تاريخ التشغيل {s['operational_date']}
 من {shift.get('opened_at')} إلى {shift.get('closed_at')}
+مرجع الإقفال {row.get('wid',sid)}
 مرجع الشفت {sid}
+عدد فواتير البيع {s.get('invoice_count',len(docs))}
+إجمالي فواتير البيع بالهللات {s.get('invoice_total','—')}
+هذا التقرير للتشغيل ولا يمثل اعتماد الجرد المالي.
 عدد الطلبات المنفذة {totals.get('completed_orders')}
 صافي التحصيل بالهللات {totals.get('net_collections_halalas')}
 
@@ -112,48 +119,178 @@ def compose(row, docs, address):
 التحصيلات والمرتجعات حركات مستقلة. إلغاء الاختبار لا يمثل ردًا نقديًا.
 ملف الفواتير يعرض المستندات المسجلة حتى الإقفال. رقم الطلب يختلف عن رقم الفاتورة.
 استخدم معرف الطلب لربط الأصناف وحركات الدفع والتوصيل بالفروع.""")
-    for name, data in report_files(s, docs).items():
+    files = report_files(s, docs)
+    if s.get('invoice_count') == 0 and not docs:
+        msg.replace_header('Subject',str(msg['Subject'])+' | بدون فواتير بيع')
+        del files['invoices']
+    for name, data in files.items():
         msg.add_attachment(data, maintype='text', subtype='csv', filename=f'{brand}-{key[:10]}-{name}.csv',
                            params={'charset':'utf-8'})
     return msg
 
 
-def prepare(brand, address):
+# Queue references only. The existing (brand_id, shift_id) key also protects
+# deliveries made by the previous release during rolling deploys.
+QUEUE = """
+WITH legs AS (
+ SELECT w.id wid,l.brand_id,s.id sid,s.shift_no,
+   coalesce(s.reporting_operational_date,s.delivery_operational_date,
+      ((s.opened_at AT TIME ZONE 'Asia/Riyadh')-interval '4 hours')::date) opday,
+   CASE WHEN s.status='closed' AND s.approved_by IS NOT NULL THEN s.closed_at
+        WHEN s.status='submitted' AND s.staffing_ended_at IS NOT NULL
+          THEN coalesce(v.created_at,receipt.created_at) END ended
+ FROM central_workdays w JOIN central_workday_legs l ON l.workday_id=w.id
+ JOIN shifts s ON s.id=l.shift_id AND s.brand_id=l.brand_id AND s.kind='manager'
+ LEFT JOIN manager_vault_closures v ON v.workday_id=w.id
+     AND v.id=s.submission->>'vault_closure_id'
+ LEFT JOIN shared_manager_closure_declarations dec ON dec.workday_id=w.id
+     AND dec.id=s.submission->>'shared_manager_declaration_id'
+ LEFT JOIN shared_manager_closure_receipts receipt ON receipt.declaration_id=dec.id
+     AND receipt.id=s.submission->>'physical_receipt_id'
+ WHERE w.kind='manager'
+), periods AS (
+ SELECT wid,max(ended) ended,max(opday) opday,max(shift_no) seq,count(*) n
+ FROM legs GROUP BY wid HAVING count(*)=count(ended) AND min(opday)=max(opday)
+ AND count(*)=count(DISTINCT brand_id)
+), latest_joint AS (
+ SELECT wid FROM periods WHERE n=2 ORDER BY opday DESC,ended DESC,seq DESC LIMIT 1
+)
+INSERT INTO delivery_close_mail(brand_id,shift_id,report_id)
+SELECT l.brand_id,l.sid,'workday:'||l.wid||':'||l.brand_id
+FROM periods p JOIN legs l USING(wid)
+WHERE (p.ended >= (SELECT applied_at FROM schema_migrations
+ WHERE version='20261224_delivery_close_mail.sql')
+ OR (p.wid IN (SELECT wid FROM latest_joint) AND l.brand_id='enbishan'
+     AND p.opday >= (now() AT TIME ZONE 'Asia/Riyadh')::date-2))
+ AND l.brand_id IN ('kps','enbishan')
+ AND NOT EXISTS (SELECT 1 FROM delivery_close_mail old
+ WHERE old.brand_id=l.brand_id AND old.shift_id=l.sid)
+ORDER BY l.wid,l.brand_id ON CONFLICT DO NOTHING
+"""
+
+
+def enqueue():
     with db.tx() as c:
-        if not c.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0)) ok",
-                         ('delivery-close:'+brand,)).fetchone()['ok']:
-            return
-        c.execute("""INSERT INTO delivery_close_mail(brand_id,shift_id,report_id)
-            SELECT r.brand_id,r.shift_id,r.id FROM closure_reports r
-            WHERE r.brand_id=%s AND r.kind='manager' AND r.snapshot->'shift'->>'status'='closed'
-            AND r.created_at >= (SELECT applied_at FROM schema_migrations
-                WHERE version='20261224_delivery_close_mail.sql')
-            AND NOT EXISTS (SELECT 1 FROM delivery_close_mail m
-                WHERE m.brand_id=r.brand_id AND m.shift_id=r.shift_id)
-            ORDER BY r.created_at,r.id ON CONFLICT DO NOTHING""", (brand,))
-        stale = c.execute("""UPDATE delivery_close_mail SET state='uncertain',updated_at=now()
+        if c.execute("SELECT pg_try_advisory_xact_lock(hashtextextended('delivery-mail-workdays',0)) ok").fetchone()['ok']:
+            c.execute(QUEUE)
+
+
+def collect(c, row):
+    brand, sid = row['brand_id'], row['shift_id']
+    shifts = c.execute("""SELECT s.id,s.user_id,s.kind,s.shift_no,s.opened_at,
+        s.status,s.closed_at,s.submission,s.staffing_ended_at,u.display_name
+        FROM shifts s JOIN users u ON u.id=s.user_id
+        WHERE (s.id=%s OR (s.manager_shift_id=%s AND s.kind='driver'))
+        AND s.brand_id=%s ORDER BY s.id""",(sid,sid,brand)).fetchall()
+    manager = next(x for x in shifts if x['id']==sid and x['kind']=='manager')
+    if any(x['status']!='closed' and not x['staffing_ended_at'] for x in shifts):
+        raise ValueError('unfinished_driver')
+    ids = [x['id'] for x in shifts]
+    tasks = c.execute("""SELECT t.order_id,t.shift_id,t.driver_id,t.status,t.delivered_at
+        FROM effective_driver_tasks t JOIN orders o ON o.id=t.order_id
+        WHERE t.shift_id=ANY(%s) AND o.brand_id=%s ORDER BY t.created_at,t.id""",(ids,brand)).fetchall()
+    moves = {}
+    for key, view in [('collections','effective_collections'),('refunds','refunds')]:
+        sql = ("SELECT e.* FROM effective_collections e " if key=='collections'
+               else "SELECT e.* FROM refunds e ")
+        moves[key] = c.execute(sql+"""JOIN orders o ON o.id=e.order_id
+            WHERE e.shift_id=ANY(%s) AND o.brand_id=%s ORDER BY e.created_at,e.id""",(ids,brand)).fetchall()
+    fulfilled = {r['order_id'] for r in tasks if r['status']=='delivered'}
+    keys = sorted({x['order_id'] for x in tasks+moves['collections']+moves['refunds']})
+    orders = c.execute("""SELECT o.id,o.order_no,o.branch_id,o.created_at,o.completed_at,
+        o.delivery_status,o.payment_status,o.subtotal_halalas,o.delivery_fee_halalas,
+        o.total_halalas,o.snapshot,o.test_void,b.name,b.city,b.branch_no
+        FROM orders o JOIN branches b ON b.id=o.branch_id AND b.brand_id=o.brand_id
+        WHERE o.id=ANY(%s) AND o.brand_id=%s ORDER BY o.id""",(keys,brand)).fetchall()
+    if len(orders)!=len(keys):
+        raise ValueError('branch_scope')
+    for o in orders:
+        o['fulfilled_in_report']=o['id'] in fulfilled and not o['test_void']
+    sales = [o for o in orders if o['fulfilled_in_report']]
+    sale_ids = [o['id'] for o in sales]
+    legacy = c.execute("""SELECT i.order_id,i.invoice_reference,i.invoice_issued_at,
+        i.tax_halalas,i.total_halalas FROM legacy_invoice_imports i
+        JOIN orders o ON o.id=i.order_id WHERE i.ledger_shift_id=ANY(%s)
+        AND o.brand_id=%s AND i.order_id=ANY(%s)""",(ids,brand,sale_ids)).fetchall()
+    docs = c.execute("""SELECT f.number,f.order_id,f.kind,f.created_at,f.original_number,
+        f.document->>'tax_halalas' tax,f.document->>'total_halalas' total,
+        f.document->>'discount_halalas' discount FROM fiscal_documents f
+        JOIN orders o ON o.id=f.order_id WHERE o.brand_id=%s AND
+        (f.order_id=ANY(%s) OR f.refund_id=ANY(%s))
+        AND (f.kind='invoice' OR f.refund_id=ANY(%s) OR
+        (f.refund_id IS NULL AND f.created_at<=%s))
+        ORDER BY f.created_at,f.number""",(brand,sale_ids,
+        [r['id'] for r in moves['refunds']],[r['id'] for r in moves['refunds']],row['ended'])).fetchall()
+    count, gross = reconcile(sales,docs,legacy)
+    def totals(scope):
+        def amount(key,method):
+            return sum(r['amount_halalas'] for r in moves[key] if r['shift_id'] in scope and r['method']==method)
+        cash,card = (amount('collections',m) for m in ('cash','card'))
+        rc,rd = (amount('refunds',m) for m in ('cash','card'))
+        return dict(completed_orders=len({t['order_id'] for t in tasks if t['shift_id'] in scope
+            and t['status']=='delivered' and t['order_id'] in sale_ids}),
+            cash_collected_halalas=cash,card_collected_halalas=card,
+            cash_refunded_halalas=rc,card_refunded_halalas=rd,net_collections_halalas=cash+card-rc-rd)
+    summary=totals(ids)
+    if summary['completed_orders']!=len(sales) or (not count and moves['collections']):
+        raise ValueError('collection_scope')
+    row['snapshot']=dict(shift=dict(manager,brand_id=brand,closed_at=row['ended']),
+        workday=row['wid'],operational_date=str(row['opday']),summary=summary,
+        invoice_count=count,invoice_total=gross,orders=orders,tasks=tasks,
+        legacy_invoice_imports=legacy,display_users={x['user_id']:x['display_name'] for x in shifts},
+        display_branches={o['branch_id']:o for o in orders},
+        driver_reports=[dict(shift_id=x['id'],user_id=x['user_id'],summary=totals([x['id']]),
+            closure=x['submission']) for x in shifts if x['kind']=='driver'],**moves)
+    return docs
+
+
+def reconcile(sales,docs,legacy):
+    expected={o['id']:o['total_halalas'] for o in sales if not o['snapshot'].get('complimentary')}
+    invoices=[(f['order_id'],int(f['total'])) for f in docs if f['kind']=='invoice']
+    invoices.extend((r['order_id'],r['total_halalas']) for r in legacy)
+    if len(invoices)!=len(expected) or dict(invoices)!=expected:
+        raise ValueError('invoice_mismatch')
+    if any(not o['snapshot'].get('items') for o in sales):
+        raise ValueError('missing_items')
+    return len(invoices),sum(expected.values())
+
+
+def prepare(brand,address):
+    with db.tx() as c:
+        c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+        stale=c.execute("""UPDATE delivery_close_mail SET state='uncertain',updated_at=now()
             WHERE brand_id=%s AND state='sending' AND updated_at<now()-interval '10 minutes'""",(brand,))
         if stale.rowcount:
-            LOG.error('delivery_close_uncertain brand=%s', brand)
-        row = c.execute("""SELECT m.*,r.snapshot,r.created_at FROM delivery_close_mail m
-            JOIN closure_reports r ON r.id=m.report_id AND r.brand_id=m.brand_id AND r.shift_id=m.shift_id
+            LOG.error('delivery_close_uncertain brand=%s',brand)
+        row=c.execute("""SELECT m.*,l.workday_id wid,s.shift_no,
+            coalesce(s.reporting_operational_date,s.delivery_operational_date,
+            ((s.opened_at AT TIME ZONE 'Asia/Riyadh')-interval '4 hours')::date) opday,
+            coalesce(s.closed_at,s.staffing_ended_at) ended
+            FROM delivery_close_mail m JOIN central_workday_legs l
+            ON l.shift_id=m.shift_id AND l.brand_id=m.brand_id
+            JOIN shifts s ON s.id=m.shift_id AND s.brand_id=m.brand_id
             JOIN brands b ON b.id=m.brand_id AND b.active
-            WHERE m.brand_id=%s AND m.state='pending' AND m.due_at<=now() AND r.kind='manager'
-            ORDER BY r.created_at LIMIT 1 FOR UPDATE OF m SKIP LOCKED""",(brand,)).fetchone()
+            WHERE m.brand_id=%s AND m.state='pending' AND m.due_at<=now()
+            AND m.report_id='workday:'||l.workday_id||':'||m.brand_id
+            AND s.status IN ('submitted','closed')
+            ORDER BY m.due_at,s.shift_no DESC LIMIT 1 FOR UPDATE OF m SKIP LOCKED""",(brand,)).fetchone()
         if not row:
             return
-        s = row['snapshot']
-        ids = {o['id'] for o in s['orders']}
-        ids.update(x['order_id'] for k in ('collections','refunds') for x in s[k] if x.get('order_id'))
-        docs = c.execute("""SELECT f.number,f.order_id,f.kind,f.created_at,f.original_number,
-            f.document->>'tax_halalas' tax,f.document->>'total_halalas' total,
-            f.document->>'discount_halalas' discount FROM fiscal_documents f
-            JOIN orders o ON o.id=f.order_id WHERE o.brand_id=%s AND f.order_id=ANY(%s)
-            AND f.created_at<=%s ORDER BY f.created_at,f.number""",(brand,list(ids),row['created_at'])).fetchall()
-        msg = compose(row, docs, address)
+        try:
+            docs=collect(c,row)
+            msg=compose(row,docs,address)
+        except (ValueError,KeyError,TypeError) as exc:
+            LOG.error('delivery_close_blocked brand=%s shift=%s reason=%s',brand,row['shift_no'],
+                      str(exc) if type(exc) is ValueError and str(exc) in
+                      ('unfinished_driver','branch_scope','invoice_mismatch','missing_items','collection_scope') else 'invalid_data')
+            c.execute("""UPDATE delivery_close_mail SET due_at=now()+interval '5 minutes',
+                updated_at=now() WHERE report_id=%s""",(row['report_id'],))
+            return
         c.execute("""UPDATE delivery_close_mail SET state='sending',attempts=attempts+1,updated_at=now()
                      WHERE report_id=%s""",(row['report_id'],))
-        return row['report_id'], msg
+        print('delivery_close_validated',brand,row['wid'],row['shift_no'],row['opday'],
+              row['snapshot']['invoice_count'],row['snapshot']['invoice_total'],flush=True)
+        return row['report_id'],msg
 
 
 def deliver(msg):
@@ -166,7 +303,7 @@ def deliver(msg):
             started = True
             smtp.send_message(msg)
             accepted = True
-    except (smtplib.SMTPRecipientsRefused, smtplib.SMTPResponseException):
+    except (smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError, smtplib.SMTPSenderRefused):
         return 'accepted' if accepted else 'pending'
     except Exception:
         return 'accepted' if accepted else ('uncertain' if started else 'pending')
@@ -187,14 +324,21 @@ def tick(brand):
         c.execute("""UPDATE delivery_close_mail SET state=%s,updated_at=now(),
             due_at=now()+least(attempts,12)*interval '5 minutes'
             WHERE report_id=%s AND state='sending'""",(state,rid))
+    if state!='accepted':
+        LOG.error('delivery_close_smtp brand=%s state=%s',brand,state)
     print('delivery_close_mail',brand,state,flush=True)
 
 
 async def poll_loop():
     while True:
+        try:
+            await asyncio.to_thread(enqueue)
+        except Exception as exc:
+            LOG.error('delivery_enqueue_failed reason=%s',type(exc).__name__)
         for brand in BRANDS:
             try:
                 await asyncio.to_thread(tick,brand)
             except Exception as exc:
                 LOG.error('delivery_close_failed brand=%s reason=%s',brand,type(exc).__name__)
         await asyncio.sleep(60)
+
