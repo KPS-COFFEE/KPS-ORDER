@@ -1076,10 +1076,10 @@ def test_real_created_brand_storefront_identity_empty_catalog_and_draft_isolatio
     assert created['customer_path']=='/?brand_id='+brand_id
     context,page,errors=_context(chromium_browser,live_app)
     try:
-        # Save an actual source-product draft on the default KPS storefront.
+        # Use the original London fixture, which requires neither a branch nor options.
         page.goto('/')
         expect(page.locator('.product-card:not([data-product-id="kps-london-cake-combo"]):not([data-product-id="kps-sahlab"]):not([data-product-id="kps-hot-chocolate"]):not([data-product-id="kps-cloud-cake-combo"])')).to_have_count(31)
-        page.locator('.product-card[data-product-id="kps-02"] .product-content h3 button').click()
+        page.locator('.product-card[data-product-id="kps-london-cake-combo"] .product-content h3 button').click()
         page.locator('#product-add').click()
         expect(page.locator('#product-dialog')).not_to_be_visible()
         expect(page.locator('.cart-line')).to_have_count(1)
