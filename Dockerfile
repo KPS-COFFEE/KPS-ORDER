@@ -6,6 +6,44 @@ COPY requirements.lock ./requirements.lock
 RUN python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.lock \
     && python -m pip uninstall --yes pip \
     && rm -rf /usr/local/lib/python3.12/ensurepip
+# CVE-2026-137940: remove the optional ImageMath implementation before
+# previews and before copying /usr/local into either final image.
+# Keep the upstream package, metadata, version and audit inputs intact.
+RUN python - <<'PY'
+from pathlib import Path
+import PIL
+root = Path(PIL.__file__).resolve().parent
+for module in [root/'ImageMath.py', *root.glob('_imagingmath*.so'),
+               *root.glob('__pycache__/ImageMath.*.pyc')]:
+    module.unlink(missing_ok=True)
+PY
+RUN python - <<'PY'
+from importlib.util import find_spec
+from io import BytesIO
+from PIL import Image, ImageOps
+from reportlab.pdfgen.canvas import Canvas
+from reportlab.lib.utils import ImageReader
+for module in ('PIL._imagingmath', 'PIL.ImageMath'):
+    if find_spec(module) is not None:
+        raise RuntimeError('Unsafe optional image arithmetic module installed')
+for fmt in ('JPEG','PNG','WEBP'):
+    src=BytesIO()
+    Image.new('RGB',(800,400),'white').save(src,format=fmt)
+    src.seek(0)
+    with Image.open(src) as image:
+        thumb=ImageOps.exif_transpose(image)
+        thumb.thumbnail((720,720),Image.Resampling.LANCZOS)
+        if thumb.size!=(720,360):
+            raise RuntimeError('Preview check failed')
+        out=BytesIO()
+        thumb.save(out,format='WEBP')
+        pdf=BytesIO()
+        canvas=Canvas(pdf)
+        canvas.drawImage(ImageReader(thumb),0,0)
+        canvas.save()
+        if not out.getvalue() or not pdf.getvalue().startswith(b'%PDF-'):
+            raise RuntimeError('Image/PDF check failed')
+PY
 COPY --chown=kpsorder:kpsorder app/ ./app/
 COPY --chown=kpsorder:kpsorder migrations/ ./migrations/
 COPY --chown=kpsorder:kpsorder data/ ./data/
@@ -66,6 +104,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 PATH=/usr/local/bin:
 WORKDIR /app
 USER 10001:10001
 RUN ["/usr/local/bin/python", "-c", "import ssl,fastapi,psycopg,PIL,cryptography,uvloop,reportlab,zoneinfo; assert ssl.create_default_context().cert_store_stats()['x509_ca']>0; zoneinfo.ZoneInfo('Asia/Riyadh')"]
+RUN ["/usr/local/bin/python", "-c", "import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ('PIL.ImageMath','PIL._imagingmath'))"]
 EXPOSE 10000
 CMD ["/bin/sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000} --workers 2 --timeout-keep-alive 15"]
 
@@ -76,5 +115,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 PATH=/usr/local/bin:
 WORKDIR /app
 USER 10001:10001
 RUN ["/usr/local/bin/python", "-c", "import ssl,fastapi,psycopg,PIL,cryptography,uvloop,reportlab,zoneinfo; assert ssl.create_default_context().cert_store_stats()['x509_ca']>0; zoneinfo.ZoneInfo('Asia/Riyadh')"]
+RUN ["/usr/local/bin/python", "-c", "import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ('PIL.ImageMath','PIL._imagingmath'))"]
 EXPOSE 10000
 CMD ["/usr/local/bin/python", "/usr/local/bin/kps-order-start.py"]
