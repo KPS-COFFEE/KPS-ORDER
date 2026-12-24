@@ -1,0 +1,51 @@
+import os
+import unittest
+from unittest.mock import patch
+from app import delivery_close_mail as m
+
+
+def sample(brand='kps'):
+    return dict(brand_id=brand,shift_id='shift',snapshot=dict(
+        operational_date='2026-12-23',shift=dict(id='shift',brand_id=brand,kind='manager',
+        user_id='m',status='closed'),summary=dict(completed_orders=1,net_collections_halalas=930),
+        orders=[dict(id='o',customer={'phone':'PRIVATE'},fulfilled_in_report=True,
+                     snapshot=dict(items=[dict(name='=1+1',quantity=2,line_total_halalas=1000)]))],
+        collections=[dict(id='c',method='cash',amount_halalas=1000,order_id='o')],
+        refunds=[dict(id='r',method='cash',amount_halalas=70,order_id='o')]))
+
+
+@patch.dict(os.environ, EMAIL_FROM='from@example.org', SMTP_HOST='example.org',
+            SMTP_USERNAME='test', SMTP_PASSWORD='test')
+class DeliveryCloseTests(unittest.TestCase):
+    def test_mail(self):
+        def message(b):
+            return m.compose(sample(b), [], 'to@example.org')
+        msg = message('kps')
+        self.assertEqual(msg['Message-ID'], message('kps')['Message-ID'])
+        self.assertNotEqual(msg['Message-ID'], message('enbishan')['Message-ID'])
+        self.assertEqual(len(list(msg.iter_attachments())),6)
+        text = ''.join(part.get_content() for part in msg.iter_attachments())
+        self.assertNotIn('PRIVATE',text)
+        self.assertIn("'=1+1", text)
+        self.assertIn('refunds',text)
+        self.assertIn('930',msg.get_body().get_content())
+        self.assertTrue(msg.as_bytes())
+
+    def test_scope(self):
+        for field,value in [('brand_id','enbishan'),('status','submitted'),('kind','driver')]:
+            r = sample()
+            r['snapshot']['shift'][field]=value
+            with self.assertRaises(ValueError):
+                m.compose(r, [], 'to@example.org')
+
+    @patch.object(m.smtplib,'SMTP_SSL')
+    def test_ambiguous_smtp(self, client):
+        smtp=client.return_value.__enter__.return_value
+        smtp.login.side_effect=TimeoutError()
+        self.assertEqual(m.deliver(None),'pending')
+        smtp.login.side_effect=None
+        smtp.send_message.side_effect=TimeoutError()
+        self.assertEqual(m.deliver(None),'uncertain')
+        smtp.send_message.side_effect=None
+        client.return_value.__exit__.side_effect=TimeoutError()
+        self.assertEqual(m.deliver(None),'accepted')
