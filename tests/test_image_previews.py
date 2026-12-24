@@ -2,7 +2,7 @@ import hashlib
 import io
 from pathlib import Path
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 from fastapi import HTTPException
 from app.image_previews import thumbnail,static_preview,ASSETS
 from app import db

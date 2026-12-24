@@ -65,7 +65,7 @@ COPY --from=build --chown=10001:10001 /app/ /app/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 PATH=/usr/local/bin:/usr/bin:/bin
 WORKDIR /app
 USER 10001:10001
-RUN ["/usr/local/bin/python", "-c", "import ssl,fastapi,psycopg,PIL,cryptography,uvloop,reportlab,zoneinfo; assert ssl.create_default_context().cert_store_stats()['x509_ca']>0; zoneinfo.ZoneInfo('Asia/Riyadh')"]
+RUN ["/usr/local/bin/python", "-c", "import ssl,fastapi,psycopg,app.raster,cryptography,uvloop,pydyf,fontTools,segno,zoneinfo; assert ssl.create_default_context().cert_store_stats()['x509_ca']>0; zoneinfo.ZoneInfo('Asia/Riyadh')"]
 EXPOSE 10000
 CMD ["/bin/sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000} --workers 2 --timeout-keep-alive 15"]
 
@@ -75,6 +75,6 @@ COPY --from=build --chown=10001:10001 /app/ /app/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 PATH=/usr/local/bin:/usr/bin:/bin
 WORKDIR /app
 USER 10001:10001
-RUN ["/usr/local/bin/python", "-c", "import ssl,fastapi,psycopg,PIL,cryptography,uvloop,reportlab,zoneinfo; assert ssl.create_default_context().cert_store_stats()['x509_ca']>0; zoneinfo.ZoneInfo('Asia/Riyadh')"]
+RUN ["/usr/local/bin/python", "-c", "import ssl,fastapi,psycopg,app.raster,cryptography,uvloop,pydyf,fontTools,segno,zoneinfo; assert ssl.create_default_context().cert_store_stats()['x509_ca']>0; zoneinfo.ZoneInfo('Asia/Riyadh')"]
 EXPOSE 10000
 CMD ["/usr/local/bin/python", "/usr/local/bin/kps-order-start.py"]

@@ -529,16 +529,15 @@ def detail(identifier:str,user=Depends(case_access)):
 @router.post('/cases/{identifier}/files')
 async def upload(identifier:str,request:Request,file:UploadFile=File(...),user=Depends(case_access)):
     import io
-    from PIL import Image,ImageOps
+    from .raster import transcode, opened
     data=await file.read(5*1024*1024+1)
     if len(data)>5*1024*1024 or not data:fail('FILE_SIZE','الحد الأقصى 5 MB.')
     try:
-        im=Image.open(io.BytesIO(data))
-        if im.format not in ('JPEG','PNG','WEBP'):fail('IMAGE_INVALID','الصيغ المسموحة JPEG وPNG وWebP.')
-        im.verify();im=Image.open(io.BytesIO(data))
-        if im.width*im.height>25000000:fail('IMAGE_SIZE','الصورة كبيرة جدًا.')
-        im=ImageOps.exif_transpose(im).convert('RGB');out=io.BytesIO();im.save(out,'JPEG',quality=90);data=out.getvalue()
-    except (OSError,ValueError,Image.DecompressionBombError):fail('IMAGE_INVALID','أرفق صورة مستند بصيغة JPEG أو PNG أو WebP.')
+        with opened(data, limit=100_000_000) as (_, _, width, height):
+            if width * height > 25_000_000:
+                fail('IMAGE_SIZE','الصورة كبيرة جدًا.')
+        data = transcode(data, (width, width) if width >= height else (height,height), 90)
+    except (OSError,ValueError):fail('IMAGE_INVALID','أرفق صورة مستند بصيغة JPEG أو PNG أو WebP.')
     with db.tx() as c:
         row=case_row(c,user,identifier,True)
         if not (auth.has_permission(user,REVIEW) or can_follow(c,user)):fail('UPLOAD_FORBIDDEN','غير مخول بالإرفاق.',403)
@@ -962,20 +961,13 @@ def save_driver_settlement(c, user, report_id, body, receipt=False):
 
 def terminal_slip(encoded):
     import base64, binascii, io
-    from PIL import Image, ImageOps
+    from .raster import transcode
     try:
         raw=base64.b64decode(encoded,validate=True)
-        with Image.open(io.BytesIO(raw)) as im:
-            if im.format not in ('JPEG','PNG','WEBP') or im.width*im.height>12000000:
-                raise ValueError
-            out=io.BytesIO()
-            clean=ImageOps.exif_transpose(im).convert('RGB')
-            clean.thumbnail((1800,1800))
-            clean.info.clear()
-            clean.save(out,'JPEG',quality=86)
-            if out.tell()>1048576:raise ValueError
-            return out.getvalue()
-    except (OSError,ValueError,binascii.Error,Image.DecompressionBombError):
+        clean = transcode(raw, (1800,1800), 86, limit=12_000_000)
+        if len(clean)>1048576: raise ValueError
+        return clean
+    except (OSError,ValueError,binascii.Error):
         fail('INVALID_SLIP','تعذر قراءة صورة الموازنة. اختر صورة أصغر وواضحة.')
 
 

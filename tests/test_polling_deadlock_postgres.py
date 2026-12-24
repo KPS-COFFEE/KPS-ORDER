@@ -260,7 +260,7 @@ def test_chat_send_waits_for_brand_before_taking_order_or_shift_locks(ops, datab
 def test_driver_attachment_replay_is_exact_once_and_owner_bound(ops):
     import base64
     import io
-    from PIL import Image
+    from raster_fixtures import Image
     from fastapi import HTTPException
     from starlette.requests import Request
     _, _, order, shifts = ops

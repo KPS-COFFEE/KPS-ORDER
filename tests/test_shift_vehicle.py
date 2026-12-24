@@ -110,7 +110,7 @@ def test_driver_inspection_refuel_and_closure_browser(live_app,chromium_browser,
         page.locator('#modal [name=station]').fill('TEST fuel station')
         page.locator('#modal [name=fueled_at]').fill('2026-10-15T18:00')
         import io
-        from PIL import Image
+        from raster_fixtures import Image
         receipt=io.BytesIO();Image.new('RGB',(12,12),'white').save(receipt,'PNG')
         page.locator('#modal [name=receipt]').set_input_files({'name':'receipt.png','mimeType':'image/png','buffer':receipt.getvalue()})
         page.locator('#modal button[type=submit]').click()

@@ -814,10 +814,9 @@ def _fill_closure_inspection(page,km=1025,fuel=100):
 def _attach_task_photo(page):
     """Upload labelled synthetic evidence through the required real photo UI."""
     from io import BytesIO
-    from PIL import Image, ImageDraw
-    image=Image.new('RGB',(320,160),'white')
-    ImageDraw.Draw(image).text((24,64),'TEST ONLY - NO REAL DELIVERY',fill='black')
-    encoded=BytesIO();image.save(encoded,format='PNG')
+    import base64
+    # 320x160 test image labelled TEST ONLY - NO REAL DELIVERY
+    encoded=BytesIO(base64.b64decode(b'iVBORw0KGgoAAAANSUhEUgAAAUAAAACgAQAAAABV2IgxAAABCklEQVRYw+3RMUvDQAAF4EvO3WgXs3UQuqZkUZC7RXTTv3A4JGtClwaEOvQHBLf8HzGb9xcOlHY9zZLAkWvSscngppT35o/Hg0fsL0MAAQEBAQEBAf8rbAkljp4XH9zEVAc3i5ZS9kjEAz9sJK7rqLPibWUiRwdXe3g/FberQ7hlXJZeoay5TKuwXrQpZ3ezjbBDeCrLvNAdzH7COmwzzqL4KxlCSqXM/W9rThodzDtI2ZMQ6Qj8lOWr39TP60wH4R4mQmRDyCtZnvuNNetuo5r0G5PtZgS6VKrJhW/Nu1N5U49R6iYquh6FOuxhSat89tLDpYqH8O++BgQEBAQEBAQEBAQEBAQ8DrgD8cl1vXmnPPYAAAAASUVORK5CYII='))
     page.locator('#modal-body [name=photo]').set_input_files(
         {'name':'TEST_ONLY_delivery.png','mimeType':'image/png','buffer':encoded.getvalue()})
 

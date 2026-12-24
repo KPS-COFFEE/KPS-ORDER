@@ -4,11 +4,11 @@ from pathlib import Path
 
 import arabic_reshaper
 from bidi.algorithm import get_display
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import SimpleDocTemplate, LongTable, TableStyle
+from .pdf_canvas import colors
+from .pdf_canvas import A4, landscape
+from .pdf_canvas import pdfmetrics
+from .pdf_canvas import TTFont
+from .pdf_layout import SimpleDocTemplate, LongTable, TableStyle
 
 
 def render(rows, preview=False):

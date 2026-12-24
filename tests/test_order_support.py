@@ -4,7 +4,7 @@ import io
 from datetime import datetime, timezone
 from uuid import uuid4
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 from app import db
 from app.order_support import cleanup, next_cleanup
 from app.reporting import v5_tables

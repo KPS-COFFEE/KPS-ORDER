@@ -2,7 +2,7 @@ import base64
 from copy import deepcopy
 from datetime import datetime, timezone
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 import zxingcpp
 from app import fiscal
 from app.branch_printing import receipt
@@ -43,7 +43,7 @@ def test_actual_symbol_matches_frozen_document(method, discount, delivery):
         image = Image.new('L',(size,size),255)
         image.putdata([0 if v=='1' else 255 for row in matrix for v in row])
         image = image.resize((pixels,pixels),Image.Resampling.NEAREST)
-        result = zxingcpp.read_barcode(image)
+        result = zxingcpp.read_barcode(image.view())
         assert result and result.text == doc['qr_text'] == qr['text']
         assert decode(result.text) == {1: fiscal.SELLER['legal_name'], 2: '311887526600003',
             3: '2026-10-15T23:30:00Z', 4: fiscal.money(doc['total_halalas']), 5: fiscal.money(doc['tax_halalas'])}
@@ -279,7 +279,7 @@ def test_actual_issuance_and_credit_before_refund_atomicity(fiscal_sale,method):
         symbol=fiscal.qr(d)['matrix']; side=len(symbol)
         image=Image.new('L',(side,side),255)
         image.putdata([0 if v=='1' else 255 for row in symbol for v in row])
-        decoded=zxingcpp.read_barcode(image.resize((544,544),Image.Resampling.NEAREST))
+        decoded=zxingcpp.read_barcode(image.resize((544,544),Image.Resampling.NEAREST).view())
         assert decoded and decode(decoded.text)=={1:d['seller']['legal_name'],2:d['seller']['vat_number'],3:d['issued_at'],4:fiscal.money(d['total_halalas']),5:fiscal.money(d['tax_halalas'])}
         for lang in ['ar','en']:
             lines=receipt(fiscal.print_order(d),{'name':'Test'},'order',lang)['lines']

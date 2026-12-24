@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from PIL import Image
+from raster_fixtures import Image
 from app import admin,auth,db
 from tests.sms_policy_helpers import sms_login, sms_step_up
 

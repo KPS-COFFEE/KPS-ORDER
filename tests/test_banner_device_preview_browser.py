@@ -4,7 +4,7 @@ import io
 import os
 from pathlib import Path
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 from test_experience_entry_browser import static_customer
 
 pytestmark=pytest.mark.skipif(os.getenv('TEST_BROWSER')!='1',reason='Explicit Chromium run')

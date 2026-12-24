@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 
 from app.evidence_images import evidence_jpeg
 
@@ -30,7 +30,7 @@ print(json.dumps({'peak_kib': peak, 'bytes': len(data)}))
                             check=True, capture_output=True, text=True)
     observation = json.loads(result.stdout)
     # Original 16MP JPEG/PNG pipeline peaks above 190 MiB in this isolated
-    # process. The bound includes Python, Pillow and decoded native buffers.
+    # process. The bound includes Python, libvips and decoded native buffers.
     assert observation['peak_kib'] < 160 * 1024, observation
     assert observation['bytes'] > 0
 

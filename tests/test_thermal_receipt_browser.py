@@ -54,13 +54,13 @@ def test_thermal_receipts_expand_and_keep_options(live_app, chromium_browser, la
                 assert dimensions['scroll'] <= dimensions['width']
                 if kind == 'order':
                     from io import BytesIO
-                    from PIL import Image
+                    from raster_fixtures import Image
                     import zxingcpp
                     qr = receipt.locator('img[alt="Receipt QR"]')
                     qr.evaluate('(img)=>img.decode()')
                     box = qr.bounding_box()
                     assert abs(box['width']-box['height']) < 1
-                    decoded = zxingcpp.read_barcode(Image.open(BytesIO(qr.screenshot())))
+                    decoded = zxingcpp.read_barcode(Image.open(BytesIO(qr.screenshot())).convert("L").view())
                     assert decoded and oid in decoded.text
                 assert dimensions['height'] > 1500
                 assert receipt.locator('.receipt header').evaluate('(e)=>e.offsetHeight') < 230

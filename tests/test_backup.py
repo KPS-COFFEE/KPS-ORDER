@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 from psycopg import sql
 from psycopg.rows import dict_row
 

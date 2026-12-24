@@ -606,11 +606,11 @@ def make_html(report):
 
 def make_pdf(report, paper='A3', *, compact=False):
     """Readable landscape report, paginating all evidence at a fixed font size."""
-    from reportlab.pdfgen import canvas
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
-    from reportlab.lib.pagesizes import A4, A3, landscape
-    from reportlab.lib import colors
+    from .pdf_canvas import canvas
+    from .pdf_canvas import pdfmetrics
+    from .pdf_canvas import TTFont
+    from .pdf_canvas import A4, A3, landscape
+    from .pdf_canvas import colors
     import arabic_reshaper
     from bidi.algorithm import get_display
     font = 'OperatingKufi'

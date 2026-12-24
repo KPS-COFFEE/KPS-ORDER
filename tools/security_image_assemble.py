@@ -137,7 +137,7 @@ def main():
     final=write_json(manifest,'application/vnd.oci.image.manifest.v1+json')
     (out/'index.json').write_text(json.dumps({'schemaVersion':2,'manifests':[final]},indent=2))
     (out/'oci-layout').write_text('{"imageLayoutVersion":"1.0.0"}')
-    result={'image_manifest_digest':final['digest'],'config_digest':manifest['config']['digest'],'base_manifest_digest':descriptor['digest'],'source_head':revision,'source_dirty':dirty,'source_content_digest':source_digest,'source_files':evidence,'limitations':['Static OCI composition; canonical Dockerfile build and container execution not performed.','No claim of equality to historical production image.','Fonts package extracted and registered; apt-get/useradd RUN not executed.','Application preview transform ran under host Python, same locked Pillow.']}
+    result={'image_manifest_digest':final['digest'],'config_digest':manifest['config']['digest'],'base_manifest_digest':descriptor['digest'],'source_head':revision,'source_dirty':dirty,'source_content_digest':source_digest,'source_files':evidence,'limitations':['Static OCI composition; canonical Dockerfile build and container execution not performed.','No claim of equality to historical production image.','Fonts package extracted and registered; apt-get/useradd RUN not executed.','Application preview transform ran under host Python, same locked libvips.']}
     (out.parent/(out.name+'-provenance.json')).write_text(json.dumps(result,indent=2))
     print(json.dumps({k:v for k,v in result.items() if k!='source_files'},indent=2))
 

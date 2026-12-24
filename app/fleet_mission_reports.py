@@ -273,11 +273,11 @@ def title(group, day):
 
 
 def make_pdf(rows, group, day):
-    from reportlab.pdfgen import canvas
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import landscape, A3
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
+    from .pdf_canvas import canvas
+    from .pdf_canvas import colors
+    from .pdf_canvas import landscape, A3
+    from .pdf_canvas import pdfmetrics
+    from .pdf_canvas import TTFont
     import arabic_reshaper
     from bidi.algorithm import get_display
     from textwrap import wrap
@@ -302,7 +302,7 @@ def make_pdf(rows, group, day):
         pdf.drawRightString(x, y, visual(s))
 
     if group == "missions":
-        from reportlab.platypus import Table, TableStyle, Image
+        from .pdf_layout import Table, TableStyle, Image
 
         def cell(value, width, size=13):
             value = "—" if value is None or value == "" else str(value)

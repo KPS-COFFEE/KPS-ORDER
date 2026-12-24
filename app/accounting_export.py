@@ -204,12 +204,12 @@ def xlsx(rows,keys,notes,lang):
 def pdf(rows,keys,title,meta,definitions,lang,sections=None,compact=False):
     import arabic_reshaper
     from bidi.algorithm import get_display
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
-    from reportlab.lib.pagesizes import A3,landscape
-    from reportlab.lib.styles import ParagraphStyle
-    from reportlab.platypus import SimpleDocTemplate,Paragraph,LongTable,TableStyle,Spacer,Flowable,PageBreak
-    from reportlab.lib import colors
+    from .pdf_canvas import pdfmetrics
+    from .pdf_canvas import TTFont
+    from .pdf_canvas import A3,landscape
+    from .pdf_layout import ParagraphStyle
+    from .pdf_layout import SimpleDocTemplate,Paragraph,LongTable,TableStyle,Spacer,Flowable,PageBreak
+    from .pdf_canvas import colors
     name='AccountingKufi'
     if name not in pdfmetrics.getRegisteredFontNames():pdfmetrics.registerFont(TTFont(name,str(Path(__file__).resolve().parents[1]/'public/assets/fonts/NotoKufiArabic-Regular.ttf')))
     style=ParagraphStyle('accounting',fontName=name,fontSize=9,leading=14 if compact else 16,alignment=2 if lang=='ar' else 0)

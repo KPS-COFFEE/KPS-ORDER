@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageChops
+from raster_fixtures import Image
 
 from app import db
 from test_admin import owner
@@ -184,7 +184,7 @@ def test_appearance_real_customer_owner_rollback_and_all_staff_pages(live_app, c
                 restored=restored_page.screenshot(path=str(ARTIFACTS/'original-restored-1280.png'),animations='disabled')
                 # Decode actual pixels; Chromium can vary rounded-edge antialias
                 # by 1/255 in a few pixels. Geometry and CSS above must match exactly.
-                difference=ImageChops.difference(Image.open(BytesIO(restored)).convert('RGB'),Image.open(BytesIO(original)).convert('RGB'))
+                difference=Image.difference(Image.open(BytesIO(restored)).convert('RGB'),Image.open(BytesIO(original)).convert('RGB'))
                 assert max(high for low,high in difference.getextrema()) <= 1
                 assert sum(pixel!=(0,0,0) for pixel in difference.get_flattened_data()) <= 100
                 restored_ctx.close()

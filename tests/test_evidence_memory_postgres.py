@@ -3,7 +3,7 @@ import base64
 import io
 
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 
 from app import db
 from test_operations import ops

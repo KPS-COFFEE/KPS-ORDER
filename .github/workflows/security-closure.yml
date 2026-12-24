@@ -265,7 +265,7 @@ jobs:
         \ \"libblkid.so*\", \"libsqlite3.so*\", \"*minizip*\", \"Tar.pm\"):\n    found = list(pathlib.Path(\"/usr\"\
         ).rglob(pattern)); assert not found, found\nfor p in pathlib.Path(\"/usr\").rglob(\"*\"):\n    if p.is_file():\
         \ assert not p.stat().st_mode & 0o6000, str(p)\nassert pathlib.Path(\"/bin/sh\").exists() == packages[\"\
-        rollback_shell\"]\nimport fastapi, psycopg, PIL, cryptography, uvloop, reportlab\n' > evidence/runtime-components.txt\
+        rollback_shell\"]\nimport fastapi, psycopg, app.raster, cryptography, uvloop, pydyf, fontTools, segno\n' > evidence/runtime-components.txt\
         \ 2>&1\n"
     - name: Focused suites inside the same immutable image
       run: "python -m pip install --require-hashes --only-binary=:all: --target \"$RUNNER_TEMP/security-test-tools\"\

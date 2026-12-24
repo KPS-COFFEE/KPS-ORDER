@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import io
 from uuid import uuid4
 
-from PIL import Image
+from raster_fixtures import Image
 import pytest
 
 from app import auth, db, morning_dispatch, service_hours

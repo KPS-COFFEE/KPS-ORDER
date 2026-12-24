@@ -4,7 +4,7 @@ import hashlib
 import io
 import re
 from typing import Literal
-from PIL import Image, UnidentifiedImageError
+from .raster import transcode
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 from . import auth,db,customer_message_routing as routing
@@ -279,10 +279,8 @@ def validated_image(body:Attachment):
     try:
         data=base64.b64decode(body.data_base64,validate=True)
         if not 0<len(data)<=5*1024*1024:fail(413,'الصورة أكبر من 5 ميغابايت')
-        with Image.open(io.BytesIO(data)) as img:
-            if img.format!=expected[body.content_type] or img.width*img.height>16000000:fail(422,'ملف الصورة غير صالح أو كبير')
-            img.verify()
-    except (ValueError,UnidentifiedImageError,Image.DecompressionBombError,OSError):fail(422,'ملف الصورة غير صالح')
+        transcode(data, (64,64), 80, expected=expected[body.content_type], limit=16_000_000)
+    except (ValueError,OSError):fail(422,'ملف الصورة غير صالح')
     return data
 
 @router.post('/conversations/{cid}/attachments')

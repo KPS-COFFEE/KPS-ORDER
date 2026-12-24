@@ -358,7 +358,7 @@ def test_collections_settlements_and_database_reject_cross_brand_cash(shared_dua
     for brand,oid,shift in [('kps',ko,ks[1]),('enbishan',eo,es[1])]:
         result=post('manager','/api/orders/'+oid+'/assign',{'driver_shift_id':shift},brand)
         import base64,io
-        from PIL import Image
+        from raster_fixtures import Image
         task=result['task']['id']
         post('driver','/api/tasks/'+task+'/transition',{'status':'accepted'},brand)
         image=io.BytesIO();Image.new('RGB',(12,12),'white').save(image,'PNG')
@@ -392,7 +392,7 @@ def test_enbishan_vat_seller_never_falls_back_to_kps_and_qr_decodes():
     from copy import deepcopy
     from app import fiscal
     from test_fiscal import sample,decode
-    from PIL import Image
+    from raster_fixtures import Image
     import zxingcpp
     order=sample();order['brand_id']='enbishan'
     before=deepcopy(order)
@@ -404,7 +404,7 @@ def test_enbishan_vat_seller_never_falls_back_to_kps_and_qr_decodes():
     matrix=fiscal.qr(doc)['matrix'];size=len(matrix)
     image=Image.new('L',(size,size),255)
     image.putdata([0 if cell=='1' else 255 for row in matrix for cell in row])
-    scanned=zxingcpp.read_barcode(image.resize((544,544),Image.Resampling.NEAREST))
+    scanned=zxingcpp.read_barcode(image.resize((544,544),Image.Resampling.NEAREST).view())
     assert scanned and scanned.text==doc['qr_text']
 
 

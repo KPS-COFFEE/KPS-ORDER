@@ -4,7 +4,7 @@ import io
 import re
 from functools import lru_cache
 from pathlib import Path
-from PIL import Image, ImageOps
+from .raster import transcode
 from fastapi import APIRouter
 from fastapi.responses import Response, FileResponse
 from . import db
@@ -14,12 +14,7 @@ ASSETS=Path(__file__).resolve().parents[1]/'public'/'assets'
 
 @lru_cache(maxsize=8)
 def thumbnail(contents:bytes)->bytes:
-    with Image.open(io.BytesIO(contents)) as original:
-        image=ImageOps.exif_transpose(original)
-        image.thumbnail((720,720),Image.Resampling.LANCZOS)
-        if image.mode not in ('RGB','RGBA'):image=image.convert('RGBA' if 'transparency' in image.info else 'RGB')
-        output=io.BytesIO();image.save(output,format='WEBP',quality=90,method=4)
-        return output.getvalue()
+    return transcode(contents, (720, 720), 90, webp=True)
 
 def response(contents:bytes):
     return Response(contents,media_type='image/webp',headers={'Cache-Control':'public, max-age=86400','ETag':'"'+hashlib.sha256(contents).hexdigest()+'"'})

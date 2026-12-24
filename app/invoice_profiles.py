@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from reportlab.graphics.barcode.qrencoder import QRCode, QRErrorCorrectLevel
+import segno
 
 from . import auth, db
 
@@ -136,12 +136,8 @@ def save_profiles(body: ProfileBody, user=Depends(owner), idem: str | None=Heade
 def qr_matrix(text):
     if len(text.encode('utf-8'))>1800:
         raise ValueError('Receipt QR payload too large')
-    qr = QRCode(None,QRErrorCorrectLevel.M)
-    qr.addData(text); qr.make()
-    size = qr.getModuleCount()
-    # Four-module white quiet zone is carried in the matrix itself, in every renderer.
-    blank = '0'*(size+8)
-    return [blank]*4 + ['0000'+''.join('1' if qr.isDark(y,x) else '0' for x in range(size))+'0000' for y in range(size)] + [blank]*4
+    qr = segno.make_qr(text.encode("utf-8"), mode="byte", error="M", boost_error=False)
+    return ["".join(map(str, row)) for row in qr.matrix_iter(border=4)]
 
 
 def qr_svg(matrix):

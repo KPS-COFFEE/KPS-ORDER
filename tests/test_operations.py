@@ -3,7 +3,7 @@ import base64
 import io
 from uuid import uuid4
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 from fastapi import HTTPException
 from app import db,auth
 from app.operations import day_start,same_scope

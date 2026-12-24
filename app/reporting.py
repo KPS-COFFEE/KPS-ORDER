@@ -374,9 +374,9 @@ def make_pdf(snap):
     from decimal import Decimal
     from math import ceil
     import re
-    from reportlab.pdfgen import canvas
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
+    from .pdf_canvas import canvas
+    from .pdf_canvas import pdfmetrics
+    from .pdf_canvas import TTFont
     import arabic_reshaper
     from bidi.algorithm import get_display
     font=os.getenv('REPORT_ARABIC_FONT','/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
@@ -989,18 +989,17 @@ def make_v5_csv(snap,view='compact'):
 def make_v5_pdf(snap,view='compact',part='all'):
     """Readable A4 tables; repeat real headers and keep every row across pages."""
     from pathlib import Path
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import ParagraphStyle
-    from reportlab.platypus import SimpleDocTemplate,Paragraph,Table,TableStyle,Spacer,KeepTogether,Flowable
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
+    from .pdf_canvas import colors
+    from .pdf_canvas import A4
+    from .pdf_layout import ParagraphStyle
+    from .pdf_layout import SimpleDocTemplate,Table,TableStyle,Spacer,Flowable
+    from .pdf_canvas import pdfmetrics
+    from .pdf_canvas import TTFont
     import arabic_reshaper
     from bidi.algorithm import get_display
     font_root=Path(__file__).resolve().parents[1]/'public'/'assets'/'fonts'
     for weight,name in [('Regular','KPSKufi400'),('SemiBold','KPSKufi600'),('Bold','KPSKufi700')]:
         if name not in pdfmetrics.getRegisteredFontNames():pdfmetrics.registerFont(TTFont(name,str(font_root/('NotoKufiArabic-'+weight+'.ttf'))))
-    pdfmetrics.registerFontFamily('KPSKufi400',normal='KPSKufi400',bold='KPSKufi700',italic='KPSKufi400',boldItalic='KPSKufi700')
     normal=ParagraphStyle('KufiBody',fontName='KPSKufi400',fontSize=9 if view=='compact' else 11,leading=13 if view=='compact' else 19,alignment=2,wordWrap='RTL')
     bold=ParagraphStyle('KufiHead',parent=normal,fontName='KPSKufi700',fontSize=9 if view=='compact' else 11,leading=13 if view=='compact' else 19)
     heading=ParagraphStyle('KufiTitle',parent=bold,fontSize=15,leading=23,spaceAfter=5,keepWithNext=True)

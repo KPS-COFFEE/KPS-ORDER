@@ -369,7 +369,7 @@ def test_real_delivery_manager_resolves_note_from_order_card(live_app,chromium_b
         c.execute("INSERT INTO driver_tasks(id,order_id,driver_id,shift_id,status,assigned_by,picked_up_at,reason) VALUES(%s,%s,%s,%s,'accepted',%s,NULL,%s)",(tid,oid,driver['id'],sid,manager['id'],reason))
     # Generate actual used pickup evidence through the canonical driver APIs.
     import io,base64
-    from PIL import Image
+    from raster_fixtures import Image
     driver_context,_,_=_context(chromium_browser,live_app)
     try:
         headers=_owner_login(driver_context,live_app,driver)
