@@ -71,6 +71,9 @@ def assemble(repository, overlay, output):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         foundation[name] = digest(data)
+    from prior_media import port
+    media_patch = git(repository, 'show', candidate_sha+':tools/prior_media.patch')
+    foundation.update(port(output, media_patch, lambda name: git(repository, 'show', candidate_sha+':'+name)))
     for name in ('app/orders.py','public/ops.js'):
         if (output / name).read_bytes() == git(repository, 'show', candidate_sha+':'+name):
             raise ValueError('Application rollback must contain a distinct prior application: '+name)
