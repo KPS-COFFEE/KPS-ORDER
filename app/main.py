@@ -56,6 +56,9 @@ async def lifespan(app):
                 background_tasks.append(asyncio.create_task(morning_dispatch.poll_loop(), name='morning-branch2-dispatch'))
             if email_delivery.configuration()['configured'] and os.getenv('EMAIL_WORKER_ENABLED', 'true').lower() == 'true':
                 background_tasks.append(asyncio.create_task(email_delivery.poll_loop(), name='identity-email-outbox'))
+                if os.getenv('DELIVERY_CLOSE_EMAIL') and os.getenv('APP_ENV') != 'testing':
+                    from . import delivery_close_mail
+                    background_tasks.append(asyncio.create_task(delivery_close_mail.poll_loop(), name='delivery-close-mail'))
             if os.getenv('MANAGER_NOTIFICATION_WORKER_ENABLED','true').lower()=='true' and os.getenv('APP_ENV')!='testing':
                 from . import manager_notifications
                 background_tasks.append(asyncio.create_task(manager_notifications.poll_loop(),name='manager-notifications'))
@@ -370,3 +373,4 @@ app.include_router(staff_transfers.router)
 
 from . import delivery_review
 app.include_router(delivery_review.router)
+
