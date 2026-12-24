@@ -35,6 +35,13 @@ def port(directory, patch, read):
     for name in MODULES:
         with (directory / name).open("xb") as f:
             f.write(read(name))
+    # Only historical accounting imports the legacy image API. The release
+    # application uses app.raster directly and never receives this bridge.
+    bridge = read("tools/prior_accounting_media.py")
+    for name in ("app/prior_accounting_media.py", "PIL.py"):
+        with (directory / name).open("xb") as f:
+            f.write(bridge)
+        paths.append(name)
     return {
         p: hashlib.sha256((directory / p).read_bytes()).hexdigest()
         for p in [*paths, *MODULES]

@@ -1,26 +1,3 @@
---- a/app/accounting.py
-+++ b/app/accounting.py
-@@ -449,14 +449,13 @@
- async def upload(identifier:str,request:Request,file:UploadFile=File(...),user=Depends(case_access)):
-     import io
--    from PIL import Image,ImageOps
-+    from .raster import transcode, opened
-     data=await file.read(5*1024*1024+1)
-     if len(data)>5*1024*1024 or not data:fail('FILE_SIZE','الحد الأقصى 5 MB.')
-     try:
--        im=Image.open(io.BytesIO(data))
--        if im.format not in ('JPEG','PNG','WEBP'):fail('IMAGE_INVALID','الصيغ المسموحة JPEG وPNG وWebP.')
--        im.verify();im=Image.open(io.BytesIO(data))
--        if im.width*im.height>25000000:fail('IMAGE_SIZE','الصورة كبيرة جدًا.')
--        im=ImageOps.exif_transpose(im).convert('RGB');out=io.BytesIO();im.save(out,'JPEG',quality=90);data=out.getvalue()
--    except (OSError,ValueError,Image.DecompressionBombError):fail('IMAGE_INVALID','أرفق صورة مستند بصيغة JPEG أو PNG أو WebP.')
-+        with opened(data, limit=100_000_000) as (_, _, width, height):
-+            if width * height > 25_000_000:
-+                fail('IMAGE_SIZE','الصورة كبيرة جدًا.')
-+        data = transcode(data, (width, width) if width >= height else (height,height), 90)
-+    except (OSError,ValueError):fail('IMAGE_INVALID','أرفق صورة مستند بصيغة JPEG أو PNG أو WebP.')
-     with db.tx() as c:
-         row=case_row(c,user,identifier,True)
 --- a/app/accounting_export.py
 +++ b/app/accounting_export.py
 @@ -184,10 +184,10 @@

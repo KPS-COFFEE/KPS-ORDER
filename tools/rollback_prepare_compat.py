@@ -67,6 +67,13 @@ def assemble(repository, overlay, output):
     foundation = {}
     for name in FOUNDATION:
         data = git(repository, 'show', candidate_sha+':'+name)
+        if name == 'Dockerfile':
+            # Only in the prior image, provide the original accounting API
+            # through the separately inventoried libvips compatibility module.
+            marker = b'COPY --chown=kpsorder:kpsorder app/ ./app/\n'
+            if data.count(marker) != 1:
+                raise ValueError('Prior media build requires a single application COPY')
+            data = data.replace(marker, marker + b'COPY --chown=kpsorder:kpsorder app/prior_accounting_media.py ./PIL.py\n')
         target = output / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
