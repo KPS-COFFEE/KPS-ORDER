@@ -174,7 +174,7 @@ SELECT l.brand_id,l.sid,'workday:'||l.wid||':'||l.brand_id
 FROM periods p JOIN legs l USING(wid)
 WHERE (p.ended >= (SELECT applied_at FROM schema_migrations
  WHERE version='20261224_delivery_close_mail.sql')
- OR (p.wid IN (SELECT wid FROM latest_joint)
+ OR (l.brand_id='enbishan' AND p.wid IN (SELECT wid FROM latest_joint)
      AND p.opday >= (now() AT TIME ZONE 'Asia/Riyadh')::date-2))
  AND l.brand_id IN ('kps','enbishan')
  AND NOT EXISTS (SELECT 1 FROM delivery_close_mail old
