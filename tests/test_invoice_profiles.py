@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi import HTTPException
-from PIL import Image
+from raster_fixtures import Image
 
 from app import db, invoice_profiles as invoices
 from app.branch_printing import receipt
@@ -35,7 +35,7 @@ def test_qr_is_scannable_unique_stable_private_and_has_quiet_zone():
         image=Image.new('L',(size,size),255)
         image.putdata([0 if cell=='1' else 255 for row in matrix for cell in row])
         image=image.resize((pixels,pixels),Image.Resampling.NEAREST)
-        result=zxingcpp.read_barcode(image)
+        result=zxingcpp.read_barcode(image.view())
         assert result and result.text==qr['text']
     assert original==before
 

@@ -4,7 +4,7 @@ import io
 from uuid import uuid4
 
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 from app import auth, db, employee_permissions, customer_message_routing as routing
 from tests.test_core import _make_user, _authenticate
 from tests.sms_policy_helpers import sms_step_up

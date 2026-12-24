@@ -8,7 +8,7 @@ import math
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Header, Response, UploadFile
-from PIL import Image, UnidentifiedImageError
+from .raster import transcode
 from . import auth, db, catalog, email_delivery, service_hours, print_translations
 
 router = APIRouter(prefix='/api')
@@ -572,13 +572,8 @@ async def upload_asset(file: UploadFile=File(...), purpose: str='banner', user=D
     if len(contents)>5*1024*1024 or not contents:
         raise db.error(413,'IMAGE_SIZE_INVALID','الصورة يجب ألا تتجاوز 5 ميجابايت.')
     try:
-        with Image.open(io.BytesIO(contents)) as image:
-            if image.format not in {'PNG','JPEG','WEBP'} or image.width>8000 or image.height>8000 or image.width*image.height>24_000_000:
-                raise ValueError('unsupported image')
-            image.load(); image.thumbnail((2400,1600))
-            image=image.convert('RGB'); output=io.BytesIO(); image.save(output,format='JPEG',quality=88,optimize=True)
-            processed=output.getvalue()
-    except (UnidentifiedImageError,OSError,ValueError,Image.DecompressionBombError):
+        processed = transcode(contents, (2400, 1600), 88, limit=24_000_000, max_side=8000, rotate=False)
+    except (OSError, ValueError):
         raise db.error(422,'IMAGE_TYPE_INVALID','ارفع صورة PNG أو JPEG أو WEBP سليمة.') from None
     digest=hashlib.sha256(processed).hexdigest()
     with db.tx() as conn:

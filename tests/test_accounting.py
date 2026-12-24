@@ -84,7 +84,7 @@ def test_reports_split_payments_refund_and_scope(ops):
 
 @pytest.mark.postgres
 def test_case_authority_scope_version_attachments_and_exports(ops):
-    from PIL import Image
+    from raster_fixtures import Image
     actor,post,order,shifts=ops;accountant()
     today=actor('accountant').get('/api/accounting/options').json()['today']
     body={'branch_id':'ops-branch','subject_id':'ops-driver','category':'damage','occurred_on':today,'vehicle_plate':'TEST 100','amount_halalas':12000,'note':'TEST ONLY bumper damage'}

@@ -3,7 +3,7 @@ import os
 from io import BytesIO
 from pathlib import Path
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 import zxingcpp
 from app import db, fiscal
 from test_browser import _context, _owner_login, _staff, _customer_session, chromium_browser, synthetic_mail
@@ -58,7 +58,7 @@ def test_owner_issued_invoice_preserves_thermal_layout(live_app,chromium_browser
             assert dims['scroll']<=dims['width']
             assert abs(dims['width']-width*96/25.4)<2
             qr=popup.locator('img[alt="Receipt QR"]');qr.evaluate('(img)=>img.decode()')
-            result=zxingcpp.read_barcode(Image.open(BytesIO(qr.screenshot())))
+            result=zxingcpp.read_barcode(Image.open(BytesIO(qr.screenshot())).convert("L").view())
             assert result and result.text==document['qr_text']
             assert decode(result.text)=={1:fiscal.SELLER['legal_name'],2:'311887526600003',3:document['issued_at'],4:'39.50',5:'5.15'}
             output=Path('test-artifacts');output.mkdir(exist_ok=True)

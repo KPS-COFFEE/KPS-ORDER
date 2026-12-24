@@ -67,10 +67,23 @@ def assemble(repository, overlay, output):
     foundation = {}
     for name in FOUNDATION:
         data = git(repository, 'show', candidate_sha+':'+name)
+        if name == 'Dockerfile':
+            # Only in the prior image, provide the original accounting API
+            # through the separately inventoried libvips compatibility module.
+            marker = b'COPY --chown=kpsorder:kpsorder app/ ./app/\n'
+            if data.count(marker) != 1:
+                raise ValueError('Prior media build requires a single application COPY')
+            data = data.replace(marker, marker + b'COPY --chown=kpsorder:kpsorder app/prior_accounting_media.py ./PIL.py\n')
         target = output / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         foundation[name] = digest(data)
+    if __name__ == "__main__":
+        from prior_media import port
+    else:
+        from tools.prior_media import port
+    media_patch = git(repository, 'show', candidate_sha+':tools/prior_media.patch')
+    foundation.update(port(output, media_patch, lambda name: git(repository, 'show', candidate_sha+':'+name)))
     for name in ('app/orders.py','public/ops.js'):
         if (output / name).read_bytes() == git(repository, 'show', candidate_sha+':'+name):
             raise ValueError('Application rollback must contain a distinct prior application: '+name)

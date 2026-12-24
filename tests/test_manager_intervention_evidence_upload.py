@@ -8,7 +8,7 @@ import io
 from uuid import uuid4
 
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 
 from app import db
 from test_enbishan_dual_brand import dual

@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException, Request
-from PIL import Image
+from raster_fixtures import Image
 
 from app import auth, db
 from tests.test_core import _make_user

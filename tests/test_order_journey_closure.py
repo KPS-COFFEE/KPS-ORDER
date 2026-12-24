@@ -122,7 +122,7 @@ def test_driver_pickup_and_cancellation_hold_serialize_on_same_order(ops,attempt
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
     import base64,io
-    from PIL import Image
+    from raster_fixtures import Image
     from fastapi import HTTPException
     from starlette.requests import Request
     from app import operations,order_interventions

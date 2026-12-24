@@ -1,6 +1,6 @@
 """Self-service fleet and fuel transitions, against an isolated PostgreSQL DB."""
 import io,base64
-from PIL import Image
+from raster_fixtures import Image
 import pytest
 from app import db
 from test_operations import ops

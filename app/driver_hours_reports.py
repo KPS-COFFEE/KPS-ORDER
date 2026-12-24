@@ -82,10 +82,10 @@ def make_xlsx(report, lang='ar'):
 
 
 def make_pdf(report, lang='ar'):
-    from reportlab.pdfgen import canvas
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
-    from reportlab.lib.pagesizes import A3, landscape
+    from .pdf_canvas import canvas
+    from .pdf_canvas import pdfmetrics
+    from .pdf_canvas import TTFont
+    from .pdf_canvas import A3, landscape
     import arabic_reshaper
     from bidi.algorithm import get_display
     font = Path(__file__).resolve().parents[1] / 'public/assets/fonts/NotoKufiArabic-Regular.ttf'

@@ -23,7 +23,7 @@ source = Path(sys.argv[1])
 spec = json.loads(sys.argv[2])
 sys.path.insert(0, str(source))
 from fastapi.testclient import TestClient
-from PIL import Image
+import base64
 from app import auth, db, exports
 from app.main import app
 
@@ -106,7 +106,7 @@ with TestClient(app, base_url='http://testserver', headers={'Origin': 'http://te
             assert pickup['branch_id'] == target
             assert pickup['location'] == {'lat': 28.405, 'lng': 45.905}
         image = io.BytesIO()
-        Image.new('RGB', (12, 12), 'white').save(image, 'PNG')
+        image.write(base64.b64decode(b'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVQY02P8//8/AyHARFDFqKIBUAQAP6kDFRe44mkAAAAASUVORK5CYII='))
         photo = post('driver', '/api/tasks/' + tid + '/photos',
                      {'stage': 'picked_up', 'content_type': 'image/png',
                       'data_base64': base64.b64encode(image.getvalue()).decode()})

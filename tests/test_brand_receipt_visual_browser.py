@@ -12,7 +12,7 @@ pytestmark = pytest.mark.skipif(os.getenv('TEST_BROWSER') != '1', reason='Explic
 @pytest.mark.parametrize('language', ['ar', 'en'])
 @pytest.mark.parametrize('preparation', [False, True])
 def test_original_brand_logo_stays_visible_and_layout_matches(static_customer, language, preparation):
-    from PIL import Image, ImageStat
+    from raster_fixtures import Image
     from playwright.sync_api import sync_playwright
 
     source = (Path(__file__).resolve().parents[1]/'public/ops.js').read_text()
@@ -45,7 +45,7 @@ def test_original_brand_logo_stays_visible_and_layout_matches(static_customer, l
                 assert logo.get_attribute('src').endswith('/assets/enbishan-original.jpeg')
             # A black square would have no pixel variance. This inspects actual rendered CSS/image pixels.
             pixels = Image.open(io.BytesIO(logo.screenshot())).convert('L')
-            assert ImageStat.Stat(pixels).var[0] > 100, 'Approved logo foreground must remain visibly distinct'
+            assert __import__("statistics").pvariance(pixels.data) > 100, 'Approved logo foreground must remain visibly distinct'
             dimensions[brand] = []
             for width in (80, 58):
                 page.evaluate('(width)=>document.body.style.setProperty("--paper",width+"mm")',width)

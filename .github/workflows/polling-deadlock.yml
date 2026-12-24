@@ -52,7 +52,9 @@ jobs:
           EXPECT_POLLING_DEADLOCK_BASELINE: '1'
         run: |
           git worktree add --detach /tmp/kps-polling-baseline 0672b881f255d31b45fd6a878bd7f5b540453b5d
-          cp tests/test_polling_deadlock_postgres.py /tmp/kps-polling-baseline/tests/
+          python tools/prior_media.py /tmp/kps-polling-baseline
+          cp tests/test_polling_deadlock_postgres.py tests/raster_fixtures.py /tmp/kps-polling-baseline/tests/
+          sed -i 's/^from PIL import Image$/from raster_fixtures import Image/' /tmp/kps-polling-baseline/tests/test_operations.py
           cd /tmp/kps-polling-baseline
           python -m pytest -q --strict-markers tests/test_polling_deadlock_postgres.py -k 'chat_poll_does or roster_poll_does or chat_send_does' --junitxml="$GITHUB_WORKSPACE/test-results/published-baseline.xml"
       - name: Verify nonblocking candidate and fresh authorization

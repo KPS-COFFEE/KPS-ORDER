@@ -3,7 +3,7 @@ import io
 import os
 from uuid import uuid4
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 from app import db
 from test_browser import _capture,_context,_owner_login,_staff,_customer_session,chromium_browser,live_app,synthetic_mail
 pytestmark=[pytest.mark.postgres,pytest.mark.skipif(os.getenv('TEST_BROWSER')!='1',reason='Explicit isolated browser acceptance')]

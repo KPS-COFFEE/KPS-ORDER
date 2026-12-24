@@ -10,7 +10,7 @@ import base64
 import io
 
 import pytest
-from PIL import Image
+from raster_fixtures import Image
 from app import auth, db, fiscal
 from tests.test_core import _make_user, _authenticate
 

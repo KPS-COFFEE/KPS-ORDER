@@ -188,7 +188,7 @@ def test_image_only_message_and_caption():
 
 def test_real_image_validation_and_mime_mismatch():
     import base64,io
-    from PIL import Image
+    from raster_fixtures import Image
     stream=io.BytesIO();Image.new('RGB',(8,8)).save(stream,format='PNG')
     data=stream.getvalue();encoded=base64.b64encode(data).decode()
     assert chat.validated_image(chat.Attachment(content_type='image/png',data_base64=encoded))==data
