@@ -3,9 +3,10 @@
   'use strict';
   const TITLE = 'البدايات الحلوة… لها هدية من كبز 🎁';
   function render(container, {brandId, banner, openProduct, products: catalogProducts = []}) {
-    const cloud = banner?.id === 'kps-cloud-cake-20261224';
+    const cloud = banner?.destination?.kind === 'product' && banner.destination.id === 'product_759ead0e448d462eb2533eefd623be45'
+      && banner.desktop_image_url?.startsWith('/api/banner-assets/');
     if (brandId === 'kps' && (cloud || banner?.id === 'kps-london-cake-20261114')) {
-      const product = catalogProducts.find(p => p.id === (cloud ? 'kps-cloud-cake-combo' : 'kps-london-cake-combo'));
+      const product = catalogProducts.find(p => p.id === (cloud ? 'product_759ead0e448d462eb2533eefd623be45' : 'kps-london-cake-combo'));
       if (!product || typeof openProduct !== 'function') return false;
       const ad = document.createElement('section');
       ad.className = 'kps-london-ad';
@@ -24,7 +25,7 @@
       titleLight.setAttribute('aria-hidden', 'true');
       if (cloud) {
         ad.className += ' kps-cloud-ad';
-        image.src = '/assets/cloud-cake-banner.webp';
+        image.src = banner.desktop_image_url;
         image.width = 1672; image.height = 941;
         const english = document.documentElement.lang === 'en';
         image.alt = english ? 'Cloud Cake with hot or iced coffee of the day. SAR 16 instead of SAR 22.'

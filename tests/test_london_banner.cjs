@@ -6,11 +6,11 @@ test('another brand or absent catalog item cannot expose this promotion',()=>{fo
 test('existing coffee and cookie creative stays functional',()=>{const c=context();assert.equal(c.window.KPSGiftCreative.render(c.host,{brandId:'kps',banner:{title:'البدايات الحلوة… لها هدية من كبز 🎁'}}),true);assert.equal(c.host.className,'kps-gift-host')});
 
 test('Cloud Cake opens its own canonical dialog from image or CTA',()=>{
-  const c=context(), calls=[], p={id:'kps-cloud-cake-combo',price_halalas:1600};
-  const args={brandId:'kps',banner:{id:'kps-cloud-cake-20261224'},products:[p],openProduct:x=>calls.push(x)};
+  const c=context(), calls=[], p={id:'product_759ead0e448d462eb2533eefd623be45',price_halalas:1600};
+  const args={brandId:'kps',banner:{destination:{kind:'product',id:p.id},desktop_image_url:'/api/banner-assets/cloud'},products:[p],openProduct:x=>calls.push(x)};
   assert.equal(c.window.KPSGiftCreative.render(c.host,args),true);
   const [image,,button]=c.host.children[0].children;
-  assert.equal(image.src,'/assets/cloud-cake-banner.webp');
+  assert.equal(image.src,'/api/banner-assets/cloud');
   image.listeners.click();button.listeners.click();assert.deepEqual(calls,[p,p]);
   assert.equal(c.window.KPSGiftCreative.render(c.host,{...args,brandId:'enbishan'}),false);
 });
