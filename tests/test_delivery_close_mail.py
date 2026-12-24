@@ -49,3 +49,41 @@ class DeliveryCloseTests(unittest.TestCase):
         smtp.send_message.side_effect=None
         client.return_value.__exit__.side_effect=TimeoutError()
         self.assertEqual(m.deliver(None),'accepted')
+
+
+
+class CentralDeliveryTests(unittest.TestCase):
+    def test_amount_and_coverage(self):
+        sales=[dict(id=i,total_halalas=v,snapshot=dict(items=[{}])) for i,v in enumerate([10,20])]
+        docs=[dict(order_id=i,total=v,kind='invoice') for i,v in enumerate([10,20])]
+        self.assertEqual(m.reconcile(sales,docs,[]),(2,30))
+        for bad in ([],docs[:1],docs+docs,[dict(docs[0],total=20),dict(docs[1],total=10)]):
+            with self.assertRaises(ValueError):
+                m.reconcile(sales,bad,[])
+
+    @patch.dict(os.environ,EMAIL_FROM='from@example.org')
+    def test_workday_identity_and_zero(self):
+        def build(w,b):
+            r=sample(b)
+            r.update(wid=w,ended=True)
+            r['snapshot'].update(workday=w,invoice_count=0,invoice_total=0,orders=[],collections=[],refunds=[])
+            r['snapshot']['shift']['status']='submitted'
+            return m.compose(r,[],'to@example.org')
+        a=build('w','kps')
+        self.assertEqual(a['Message-ID'],build('w','kps')['Message-ID'])
+        self.assertNotEqual(a['Message-ID'],build('w2','kps')['Message-ID'])
+        self.assertNotEqual(a['Message-ID'],build('w','enbishan')['Message-ID'])
+        self.assertFalse(any('invoices' in p.get_filename() for p in a.iter_attachments()))
+
+    @patch.dict(os.environ,EMAIL_FROM='from@example.org')
+    def test_export_control_totals(self):
+        r=sample('enbishan')
+        r['snapshot'].update(invoice_count=1,invoice_total=1000)
+        doc=dict(order_id='o',number='sale',kind='invoice',total=1000,created_at='t',
+                 original_number=None,discount=0,tax=130)
+        msg=m.compose(r,[doc],'to@example.org')
+        self.assertEqual(len(list(msg.iter_attachments())),6)
+        with self.assertRaises(ValueError):
+            m.compose(r,[dict(doc,total=999)],'to@example.org')
+        with self.assertRaises(ValueError):
+            m.compose(r,[],'to@example.org')
