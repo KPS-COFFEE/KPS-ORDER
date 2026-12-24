@@ -121,7 +121,7 @@ def database(monkeypatch, safe_test_environment):
         # Keep legacy banner journeys independent of the newly seeded campaign.
         # Campaign-specific acceptance explicitly enables its own synthetic row.
         with db.tx() as c:
-            c.execute("UPDATE banners SET active=false WHERE id='kps-london-cake-20261114'")
+            c.execute("UPDATE banners SET active=false WHERE id IN ('kps-london-cake-20261114','kps-cloud-cake-20261224')")
         yield isolated_url
     finally:
         db.close_pools(isolated_url)
