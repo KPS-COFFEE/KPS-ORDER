@@ -120,6 +120,11 @@ def compose(row, docs, address):
 ملف الفواتير يعرض المستندات المسجلة حتى الإقفال. رقم الطلب يختلف عن رقم الفاتورة.
 استخدم معرف الطلب لربط الأصناف وحركات الدفع والتوصيل بالفروع.""")
     files = report_files(s, docs)
+    if 'invoice_count' in s:
+        exported = list(csv.reader(io.StringIO(files['invoices'].decode('utf-8-sig'))))[1:]
+        sales = [r for r in exported if r[5] in ('invoice','legacy')]
+        if len(sales)!=s['invoice_count'] or sum(int(r[9]) for r in sales)!=s['invoice_total']:
+            raise ValueError('invoice_mismatch')
     if s.get('invoice_count') == 0 and not docs:
         msg.replace_header('Subject',str(msg['Subject'])+' | بدون فواتير بيع')
         del files['invoices']
@@ -148,6 +153,15 @@ WITH legs AS (
  LEFT JOIN shared_manager_closure_receipts receipt ON receipt.declaration_id=dec.id
      AND receipt.id=s.submission->>'physical_receipt_id'
  WHERE w.kind='manager'
+ UNION ALL
+ -- The limited morning service is explicitly outside central workdays.
+ -- Its own approved shift is the entire scope; never infer a peer by date.
+ SELECT 'solo:'||s.id,s.brand_id,s.id,s.shift_no,
+        coalesce(s.reporting_operational_date,s.delivery_operational_date,
+          ((s.opened_at AT TIME ZONE 'Asia/Riyadh')-interval '4 hours')::date),s.closed_at
+ FROM shifts s WHERE s.kind='manager' AND s.status='closed' AND s.approved_by IS NOT NULL
+ AND s.delivery_window_snapshot->>'period'='morning'
+ AND NOT EXISTS (SELECT 1 FROM central_workday_legs l WHERE l.shift_id=s.id)
 ), periods AS (
  SELECT wid,max(ended) ended,max(opday) opday,max(shift_no) seq,count(*) n
  FROM legs GROUP BY wid HAVING count(*)=count(ended) AND min(opday)=max(opday)
@@ -160,7 +174,7 @@ SELECT l.brand_id,l.sid,'workday:'||l.wid||':'||l.brand_id
 FROM periods p JOIN legs l USING(wid)
 WHERE (p.ended >= (SELECT applied_at FROM schema_migrations
  WHERE version='20261224_delivery_close_mail.sql')
- OR (p.wid IN (SELECT wid FROM latest_joint) AND l.brand_id='enbishan'
+ OR (p.wid IN (SELECT wid FROM latest_joint)
      AND p.opday >= (now() AT TIME ZONE 'Asia/Riyadh')::date-2))
  AND l.brand_id IN ('kps','enbishan')
  AND NOT EXISTS (SELECT 1 FROM delivery_close_mail old
@@ -190,7 +204,7 @@ def collect(c, row):
         FROM effective_driver_tasks t JOIN orders o ON o.id=t.order_id
         WHERE t.shift_id=ANY(%s) AND o.brand_id=%s ORDER BY t.created_at,t.id""",(ids,brand)).fetchall()
     moves = {}
-    for key, view in [('collections','effective_collections'),('refunds','refunds')]:
+    for key in ('collections','refunds'):
         sql = ("SELECT e.* FROM effective_collections e " if key=='collections'
                else "SELECT e.* FROM refunds e ")
         moves[key] = c.execute(sql+"""JOIN orders o ON o.id=e.order_id
@@ -232,6 +246,13 @@ def collect(c, row):
             cash_collected_halalas=cash,card_collected_halalas=card,
             cash_refunded_halalas=rc,card_refunded_halalas=rd,net_collections_halalas=cash+card-rc-rd)
     summary=totals(ids)
+    if manager['status']=='closed':
+        approved=c.execute("SELECT snapshot->'summary' totals FROM closure_reports "
+            "WHERE shift_id=%s AND brand_id=%s AND kind='manager' ORDER BY created_at DESC LIMIT 1",
+            (sid,brand)).fetchone()
+        if not approved or any(approved['totals'].get(k)!=summary[k]
+                for k in ('completed_orders','net_collections_halalas')):
+            raise ValueError('collection_scope')
     if summary['completed_orders']!=len(sales) or (not count and moves['collections']):
         raise ValueError('collection_scope')
     row['snapshot']=dict(shift=dict(manager,brand_id=brand,closed_at=row['ended']),
@@ -262,16 +283,18 @@ def prepare(brand,address):
             WHERE brand_id=%s AND state='sending' AND updated_at<now()-interval '10 minutes'""",(brand,))
         if stale.rowcount:
             LOG.error('delivery_close_uncertain brand=%s',brand)
-        row=c.execute("""SELECT m.*,l.workday_id wid,s.shift_no,
+        row=c.execute("""SELECT m.*,coalesce(l.workday_id,'solo:'||m.shift_id) wid,s.shift_no,
             coalesce(s.reporting_operational_date,s.delivery_operational_date,
             ((s.opened_at AT TIME ZONE 'Asia/Riyadh')-interval '4 hours')::date) opday,
             coalesce(s.closed_at,s.staffing_ended_at) ended
-            FROM delivery_close_mail m JOIN central_workday_legs l
+            FROM delivery_close_mail m LEFT JOIN central_workday_legs l
             ON l.shift_id=m.shift_id AND l.brand_id=m.brand_id
             JOIN shifts s ON s.id=m.shift_id AND s.brand_id=m.brand_id
             JOIN brands b ON b.id=m.brand_id AND b.active
             WHERE m.brand_id=%s AND m.state='pending' AND m.due_at<=now()
-            AND m.report_id='workday:'||l.workday_id||':'||m.brand_id
+            AND m.report_id='workday:'||coalesce(l.workday_id,'solo:'||m.shift_id)||':'||m.brand_id
+            AND (l.workday_id IS NOT NULL OR (s.status='closed' AND s.approved_by IS NOT NULL
+                 AND s.delivery_window_snapshot->>'period'='morning'))
             AND s.status IN ('submitted','closed')
             ORDER BY m.due_at,s.shift_no DESC LIMIT 1 FOR UPDATE OF m SKIP LOCKED""",(brand,)).fetchone()
         if not row:

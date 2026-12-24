@@ -74,3 +74,16 @@ class CentralDeliveryTests(unittest.TestCase):
         self.assertNotEqual(a['Message-ID'],build('w2','kps')['Message-ID'])
         self.assertNotEqual(a['Message-ID'],build('w','enbishan')['Message-ID'])
         self.assertFalse(any('invoices' in p.get_filename() for p in a.iter_attachments()))
+
+    @patch.dict(os.environ,EMAIL_FROM='from@example.org')
+    def test_export_control_totals(self):
+        r=sample('enbishan')
+        r['snapshot'].update(invoice_count=1,invoice_total=1000)
+        doc=dict(order_id='o',number='sale',kind='invoice',total=1000,created_at='t',
+                 original_number=None,discount=0,tax=130)
+        msg=m.compose(r,[doc],'to@example.org')
+        self.assertEqual(len(list(msg.iter_attachments())),6)
+        with self.assertRaises(ValueError):
+            m.compose(r,[dict(doc,total=999)],'to@example.org')
+        with self.assertRaises(ValueError):
+            m.compose(r,[],'to@example.org')
