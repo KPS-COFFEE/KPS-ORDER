@@ -3,13 +3,15 @@
   'use strict';
   const TITLE = 'البدايات الحلوة… لها هدية من كبز 🎁';
   function render(container, {brandId, banner, openProduct, products: catalogProducts = []}) {
-    if (brandId === 'kps' && banner?.id === 'kps-london-cake-20261114') {
-      const product = catalogProducts.find(p => p.id === 'kps-london-cake-combo');
+    const cloud = banner?.destination?.kind === 'product' && banner.destination.id === 'product_759ead0e448d462eb2533eefd623be45'
+      && banner.desktop_image_url?.startsWith('/api/banner-assets/');
+    if (brandId === 'kps' && (cloud || banner?.id === 'kps-london-cake-20261114')) {
+      const product = catalogProducts.find(p => p.id === (cloud ? 'product_759ead0e448d462eb2533eefd623be45' : 'kps-london-cake-combo'));
       if (!product || typeof openProduct !== 'function') return false;
       const ad = document.createElement('section');
       ad.className = 'kps-london-ad';
       const image = document.createElement('img');
-      image.src = '/assets/london-cake-banner.webp';
+      if (!cloud) image.src = '/assets/london-cake-banner.webp';
       image.alt = document.documentElement.lang === 'en'
         ? 'New: London cake with coffee of the day. SAR 15.5 instead of SAR 20.'
         : 'جديدنا: كيكة لندن مع قهوة اليوم، 15.5 ريال بدل 20 ريال';
@@ -21,7 +23,17 @@
       const titleLight = document.createElement('span');
       titleLight.className = 'kps-london-title-light';
       titleLight.setAttribute('aria-hidden', 'true');
-      ad.append(image, titleLight, action);
+      if (cloud) {
+        ad.className += ' kps-cloud-ad';
+        image.src = banner.desktop_image_url;
+        image.width = 1672; image.height = 941;
+        const english = document.documentElement.lang === 'en';
+        image.alt = english ? 'Cloud Cake with hot or iced coffee of the day. SAR 16 instead of SAR 22.'
+          : 'كيكة الغيمة مع قهوة اليوم حار أو بارد، 16 ريال بدل 22 ريال';
+        action.setAttribute('aria-label', english ? 'Order Cloud Cake' : 'اطلب الآن: كيكة الغيمة');
+      }
+      if (cloud) ad.append(image, action);
+      else ad.append(image, titleLight, action);
       container.className = 'kps-london-host';
       container.replaceChildren(ad);
       return true;

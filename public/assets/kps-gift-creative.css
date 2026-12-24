@@ -29,3 +29,6 @@
 .kps-london-title-light::after{content:'';position:absolute;inset:0;background:linear-gradient(110deg,transparent 35%,#fff7 50%,transparent 65%);transform:translateX(-110%);animation:kps-london-title-shine .8s ease-in-out infinite}
 @keyframes kps-london-title-shine{to{transform:translateX(110%)}}
 @media(prefers-reduced-motion:reduce){.kps-london-title-light::after{animation:none;display:none}}
+
+.kps-cloud-ad{aspect-ratio:1672/941}
+.kps-cloud-ad .kps-london-order{left:57.5%;top:79.5%;width:32%;height:14.5%;border-radius:100px}
