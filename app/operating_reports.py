@@ -365,6 +365,49 @@ def can_view_delay_details(user):
                   and user['id'] == 'staff_a9c2cb536601498aa89edc6b9fc6fef8')))
 
 
+def driver_headcount(driver_rows):
+    # Keys are (staff identity, period); never expose IDs or collapse names.
+    return len({user_id for user_id, period in driver_rows})
+
+
+def scope_tables(report):
+    if 'driver_count' not in report:
+        return []
+    result = []
+    shifts = []
+    for key, title in [('morning','صباحي'),('evening','مسائي')]:
+        people = [r for r in report['rows'] if r['period']==key]
+        if people:
+            shifts.append([title, len(people), *[(sum(r['brands'][b]['count'] for r in people) if report.get('receipt_brand',b)==b else '—') for b in BRANDS],
+                           money(sum(r['net'] for r in people)), money(complete_sum(people,'cash')),
+                           money(complete_sum(people,'network'))])
+    if shifts:
+        result.append(('ملخص الورديات', ['الوردية','السائقون','طلبات كبز','طلبات عنبيشن','الصافي','النقد','الشبكة'],shifts))
+    if report.get('branch_sales'):
+        result.append(('طلبات الفروع قبل المرتجعات', ['العلامة','الفرع','الطلبات','المبلغ'],
+                       [[BRANDS.get(b,b),name,n,money(v)] for b,name,n,v in report['branch_sales']]))
+    return result
+
+
+def branch_sales(records):
+    seen = {}
+    groups = {}
+    for brand, order, name in records:
+        if not order.get('fulfilled_in_report') or order.get('test_void'):
+            continue
+        key = (brand,order['id'])
+        value = (order.get('branch_id'),order['total_halalas'])
+        if key in seen:
+            if seen[key]!=value:
+                return []
+            continue
+        seen[key]=value
+        bucket=groups.setdefault((brand,value[0]),[brand,name,0,0])
+        bucket[2]+=1
+        bucket[3]+=value[1]
+    return list(groups.values())
+
+
 def build(c, user, day, scope, manager_shift_id=None, *, delay_details=False):
     ops.roles(user, 'owner', 'delivery_manager')
     if not auth.has_permission(user, 'reports_view'):
@@ -390,6 +433,7 @@ def build(c, user, day, scope, manager_shift_id=None, *, delay_details=False):
     day_allowed = user['role'] == 'owner' or reports_supervisor(user)
     pending = 0
     timing_orders = []
+    branch_records = []
     workload_scope = [dict(brand_id=p['brand_id'], branch_ids=p.get('branch_ids', []),
                            unrestricted=ops.unrestricted_owner(p)) for p in principals]
     now = datetime.now(TZ)
@@ -420,6 +464,8 @@ def build(c, user, day, scope, manager_shift_id=None, *, delay_details=False):
             for shift in drivers:
                 snap, rid = snapshot(c, shift)
                 data = project_driver(shift, snap)
+                branch_records.extend((shift['brand_id'],o,locations.get(o.get('branch_id'),{}).get('name') or 'غير مسند')
+                                      for o in snap.get('orders',[]) if o.get('total_halalas') is not None)
                 period = (manager.get('delivery_window_snapshot') or {}).get('period', 'evening')
                 key = (shift['user_id'], period)
                 row = driver_rows.setdefault(key, dict(name=shift['display_name'], period=period, brands={k: dict(count=0, amount=0) for k in BRANDS}, net=0, closed=True,evidence_missing=False,network=0,cash=0,cities=set(),branches=set()))
@@ -484,6 +530,7 @@ def build(c, user, day, scope, manager_shift_id=None, *, delay_details=False):
     accounting = progress(entries, approvals, [m['id'] for m in managers], pending)
     return ops.safe(dict(day=day, scope=scope, can_day=day_allowed and not bool(user.get('_morning_manager_context')), filename=filename(day, scope), manager=user['display_name'],
                          generated_at=now, rows=rows, cases=cases, accounting=accounting,
+                         driver_count=driver_headcount(driver_rows),branch_sales=branch_sales(branch_records),
                          delivery_timing=delivery_timing_summary(timing_orders, details=False),
                          can_view_delay_details=can_view_delay_details(user),
                          operational_complete=bool(managers) and not pending and all(r['closed'] for r in rows),evidence_missing=any(r['evidence_missing'] for r in rows),
@@ -506,7 +553,7 @@ def money(value):
 
 def report_tables(report):
     headers = ['السائق', 'الوردية', 'المدينة / المحافظة', 'كبز: عدد', 'كبز: قيمة', 'عنبيشن: عدد', 'عنبيشن: قيمة', 'قيمة الطلبات', 'شبكة', 'كاش', 'العجز', 'الفائض', 'المطابقة', 'التقفيلة التشغيلية']
-    rows = [[r['name'], 'صباحي' if r['period'] == 'morning' else 'مسائي', r.get('city') or 'غير مسجل',
+    rows = [[r['name'], {'morning':'صباحي','evening':'مسائي'}.get(r['period'],'غير محدد'), r.get('city') or 'غير مسجل',
              r['brands']['kps']['count'], money(r['brands']['kps']['amount']), r['brands']['enbishan']['count'], money(r['brands']['enbishan']['amount']), money(r['net']),
              money(r.get('network')), money(r.get('cash')), money(matching(r)['shortage']), money(matching(r)['surplus']), matching(r)['status'],
              'لقطة مفقودة' if r.get('evidence_missing') else 'مكتملة' if r['closed'] else 'معلّقة'] for r in report['rows']]
@@ -514,6 +561,10 @@ def report_tables(report):
     totals = ['الإجمالي', '', '', *[sum(r['brands'][b]['count'] for r in report['rows']) if k == 'count' else money(sum(r['brands'][b]['amount'] for r in report['rows'])) for b in BRANDS for k in ('count', 'amount')], money(report['net']),
               *[money(complete_sum(projected, k)) for k in ('network', 'cash', 'shortage', 'surplus')], '', '']
     cases = [[r['driver'], BRANDS.get(r['brand'], r['brand']), r['kind'], money(r['amount']), r['reference'], r['reason'], r['approval']] for r in report['cases']]
+    if report.get('receipt_brand'):
+        skip = 5 if report['receipt_brand']=='kps' else 3
+        for values in [*rows,totals]:
+            values[skip:skip+2] = ['—','—']
     return headers, rows, totals, cases
 
 
@@ -567,6 +618,8 @@ def delivery_timing_tables(report):
 
 
 def accounting_lines(report):
+    if report.get('receipt_note'):
+        return [report['receipt_note'], 'بيان تشغيل الشفت فقط • لا يثبت اعتماد المحاسب أو إيداع البنك']
     a = report['accounting']
     lines = [f"اكتمال المراجعة المحاسبية: {a['percent']}٪ ({a['completed_steps']} من {a['total_steps']} خطوة)"]
     if a['overdue']:
@@ -589,6 +642,10 @@ def make_html(report):
         return '<table><thead><tr>'+''.join('<th>'+e(x)+'</th>' for x in head)+'</tr></thead><tbody>'+''.join('<tr>'+''.join(('<td class="or-timing-late">' if timing and str(x).endswith('متأخر') else '<td>')+e(x)+'</td>' for x in r)+'</tr>' for r in data)+'</tbody>'+('<tfoot><tr>'+''.join('<td>'+e(x)+'</td>' for x in total)+'</tr></tfoot>' if total else '')+'</table>'
     body = '<div class="or-print-logos"><img src="/assets/operating-report/kps.jpeg" alt="كبز"><img src="/assets/operating-report/enbishan.jpeg" alt="عنبيشن"></div><h1>'+('تقرير اليوم التشغيلي' if report['scope'] == 'day' else 'تقرير شفتي')+'</h1><p>'+e(report['day'])+' · '+e(report['manager'])+'</p>'
     body += '<p>'+str(report['count'])+' طلب · صافي المبيعات '+money(report['net'])+' ر.س</p>'+table(headers, rows, totals)
+    if 'driver_count' in report:
+        body += '<p>عدد السائقين دون تكرار · '+e(report['driver_count'])+'</p>'
+    for title, cols, records in scope_tables(report):
+        body += '<h2>'+e(title)+'</h2>'+table(cols,records)
     city_head, city_rows = city_tables(report)
     body += '<h2>ملخص المدن / المحافظات</h2>'+table(city_head, city_rows)
     body += '<p>المطابقة: قيمة الطلبات = شبكة + كاش. النقص عجز والزيادة فائض. — بيانات غير متاحة.</p>'
@@ -662,7 +719,7 @@ def make_pdf(report, paper='A3', *, compact=False):
     text("اليوم التشغيلي · الصباحي والمسائي" if report["scope"] == "day" else "شفتي", width-margin, y-14, 8, "#687078")
     y -= 32
     for i, (value, label) in enumerate([(str(report['count']), 'طلب'),
-                                      (str(len(report['rows'])), 'عدد السائقين'),
+                                      (str(report.get('driver_count','—')), 'عدد السائقين'),
                                       (money(report['net']) + ' ر.س', 'صافي الطلبات')]):
         cell = usable / 3
         right = width-margin-i*cell
@@ -779,12 +836,18 @@ def make_pdf(report, paper='A3', *, compact=False):
         y-=group_height
     main_layout[0]=layout([['','','','عدد','قيمة','عدد','قيمة','','','','','','','']],widths,pts)[0]
     draw_table(main_layout,widths,True,grouped=True)
+    for title, headers, data in scope_tables(report):
+        cols = [usable/len(headers)]*len(headers)
+        draw_table(layout([headers,*data],cols,pts),cols,heading=title)
     draw_table(city_layout,city_widths,heading='ملخص المدن / المحافظات')
     for title, headers, data in delivery_timing_tables(report)[:1]:
         if data:
             cols = [usable / len(headers)] * len(headers)
             draw_table(layout([headers, *data], cols, pts), cols, heading=title, timing=True)
-    if cases:
+    if not cases and report.get('receipt_note'):
+        ensure(20)
+        text('بيانات الإلغاء والتوقيت في التقرير التشغيلي التفصيلي.',width-margin,y-10,9);y-=20
+    elif cases:
         draw_table(case_layout,case_widths,heading='حالات التشغيل')
     else:
         ensure(20)

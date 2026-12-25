@@ -87,6 +87,53 @@ def report_files(s, docs):
     return files
 
 
+def receipt_data(s):
+    # Use precisely the evidence already selected for this brand's email.
+    from . import operating_reports as op
+    manager=s['shift']
+    brand=manager['brand_id']
+    period=manager.get('period')
+    if period not in ('morning','evening'):
+        period='unknown'
+    tasks={}
+    for t in s['tasks']:
+        if t['status']=='delivered':
+            if t['order_id'] in tasks and tasks[t['order_id']]!=t['shift_id']:
+                raise ValueError('ambiguous_delivery')
+            tasks[t['order_id']]=t['shift_id']
+    drivers={}
+    for d in s['driver_reports']:
+        drivers.setdefault(d['user_id'],set()).add(d['shift_id'])
+    rows=[]
+    branch_rows=[]
+    cases=[]
+    for uid,shifts in drivers.items():
+        orders=[o for o in s['orders'] if o['fulfilled_in_report'] and tasks.get(o['id']) in shifts]
+        branch_rows.extend((brand,o,o.get('name') or 'غير مسند') for o in orders)
+        moves={k:[m for m in s[k] if m['shift_id'] in shifts] for k in ('collections','refunds')}
+        snap=dict(orders=orders,**moves)
+        goods=op.project_driver(manager,snap)
+        network,cash=op.collection_channels(snap)
+        name=s['display_users'][uid]
+        cases.extend(dict(case,driver=name) for case in goods['cases'])
+        rows.append(dict(name=name,period=period,closed=True,brands=goods['brands'],net=goods['net'],
+                         city=' / '.join(sorted({o['city'] for o in orders if o.get('city')})) or '—',
+                         network=network,cash=cash))
+    summary=s['summary']
+    if (len(branch_rows)!=summary['completed_orders'] or len({o['id'] for _,o,_ in branch_rows})!=len(branch_rows)
+            or sum(r['net'] for r in rows)!=summary['net_collections_halalas']
+            or any(sum(r[k] for r in rows)!=summary[m+'_collected_halalas']-summary[m+'_refunded_halalas']
+                   for k,m in [('network','card'),('cash','cash')])):
+        raise ValueError('receipt_scope')
+    return dict(receipt_brand=brand,scope='shift',day=str(s['operational_date']),filename=f"delivery-{brand}-{manager['shift_no']}.pdf",
+                manager=f"{BRANDS[brand]} · {manager['display_name']} · {manager['shift_no']}",
+                rows=rows,driver_count=len(drivers),net=summary['net_collections_halalas'],
+                branch_sales=op.branch_sales(branch_rows),cases=cases,count=len(branch_rows),
+                accounting=dict(percent=0,approved=False),receipt_note=(
+                'طلبات محصلة فقط دون مستندات بيع • للمراجعة' if s.get('operational_only')
+                else 'تقرير علامة واحدة حسب إقفال مدير التوصيل • قنوات التحصيل تخص هذا الإقفال فقط'))
+
+
 def compose(row, docs, address):
     s = row['snapshot']
     brand, sid = row['brand_id'], row['shift_id']
@@ -138,6 +185,15 @@ def compose(row, docs, address):
     for name, data in files.items():
         msg.add_attachment(data, maintype='text', subtype='csv', filename=f'{brand}-{key[:10]}-{name}.csv',
                            params={'charset':'utf-8'})
+    if s.get('driver_reports') and shift.get('shift_no') and 'workday' in s:
+        try:
+            from . import operating_reports as op
+            report=receipt_data(s)
+            pdf=op.make_pdf(report)
+            msg.add_attachment(pdf,maintype='application',subtype='pdf',filename=report['filename'])
+        except Exception as exc:
+            # A presentation failure must never block or replay the CSV export.
+            LOG.error('delivery_pdf_failed brand=%s shift=%s reason=%s',brand,shift['shift_no'],type(exc).__name__)
     return msg
 
 
@@ -199,7 +255,7 @@ def enqueue():
 def collect(c, row):
     brand, sid = row['brand_id'], row['shift_id']
     shifts = c.execute("""SELECT s.id,s.user_id,s.kind,s.shift_no,s.opened_at,
-        s.status,s.closed_at,s.submission,s.staffing_ended_at,u.display_name
+        s.status,s.closed_at,s.submission,s.staffing_ended_at,u.display_name,s.delivery_window_snapshot->>'period' period
         FROM shifts s JOIN users u ON u.id=s.user_id
         WHERE (s.id=%s OR (s.manager_shift_id=%s AND s.kind='driver'))
         AND s.brand_id=%s ORDER BY s.id""",(sid,sid,brand)).fetchall()

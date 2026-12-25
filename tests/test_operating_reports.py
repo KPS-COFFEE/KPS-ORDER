@@ -119,6 +119,7 @@ def test_real_live_shift_report_is_read_only_and_never_claims_accounting_approva
     assert response.status_code==200,response.text
     data=response.json()
     assert data['count']==1 and data['net']==1000 and len(data['rows'])==1
+    assert data['driver_count']==1 and reports.scope_tables(data)
     assert [(g['city'], g['unavailable']) for g in data['delivery_timing']] == [('حفر الباطن', 1)]
     assert not data['accounting']['approved'] and data['accounting']['percent']==0
     assert not data['operational_complete']
@@ -471,3 +472,30 @@ def test_shift_timing_uses_original_duty_and_exact_delivered_threshold(ops):
     previous = actor('manager').get('/api/operating-reports', params={'previous_day': 'true'})
     assert previous.status_code == 200
     assert previous.json()['day'] == str(reports.service_hours.delivery_operational_date() - timedelta(days=1))
+
+
+def test_unique_people_and_repeat_duties():
+    keys = {('a','morning'): {}, ('a','evening'): {}, ('b','evening'): {}}
+    assert reports.driver_headcount(keys) == 2
+    assert reports.driver_headcount({}) == 0
+    doc = dict(fulfilled_in_report=True,id='order',branch_id='b',total_halalas=1050)
+    assert reports.branch_sales([('kps',doc,'A'),('kps',doc,'A'),('enbishan',doc,'B')]) == [
+        ['kps','A',1,1050],['enbishan','B',1,1050]]
+    report=example()
+    report.update(driver_count=2,branch_sales=[['kps','A',1,1050]])
+    assert 'عدد السائقين دون تكرار' in reports.make_html(report)
+    assert reports.make_pdf(report).startswith(b'%PDF')
+
+
+def test_delivery_receipt_pdf_one_brand_only():
+    from app.delivery_close_mail import receipt_data
+    report=receipt_data(dict(shift=dict(brand_id='enbishan',display_name='مدير',period='evening',shift_no=7),
+        operational_date='2026-12-24',driver_reports=[dict(user_id='u',shift_id='d')],
+        tasks=[dict(status='delivered',order_id='o',shift_id='d')],display_users={'u':'سائق'},
+        orders=[dict(id='o',branch_id='b',city='حفر',name='الربوة',total_halalas=1500,fulfilled_in_report=True)],
+        collections=[dict(shift_id='d',order_id='o',amount_halalas=1500,method='card')],refunds=[],
+        summary=dict(completed_orders=1,net_collections_halalas=1500,card_collected_halalas=1500,
+                     cash_collected_halalas=0,card_refunded_halalas=0,cash_refunded_halalas=0)))
+    assert report['driver_count']==1 and report['net']==1500
+    assert reports.report_tables(report)[2][3:7]==['—','—',1,'15']
+    assert reports.make_pdf(report).startswith(b'%PDF')
