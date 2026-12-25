@@ -385,7 +385,7 @@ def scope_tables(report):
         result.append(('ملخص الورديات', ['الوردية','السائقون','طلبات كبز','طلبات عنبيشن','الصافي','النقد','الشبكة'],shifts))
     if report.get('branch_sales'):
         result.append(('طلبات الفروع قبل المرتجعات', ['العلامة','الفرع','الطلبات','المبلغ'],
-                       [[BRANDS[b],name,n,money(v)] for b,name,n,v in report['branch_sales']]))
+                       [[BRANDS.get(b,b),name,n,money(v)] for b,name,n,v in report['branch_sales']]))
     return result
 
 

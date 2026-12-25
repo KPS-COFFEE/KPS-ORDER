@@ -119,6 +119,7 @@ def test_real_live_shift_report_is_read_only_and_never_claims_accounting_approva
     assert response.status_code==200,response.text
     data=response.json()
     assert data['count']==1 and data['net']==1000 and len(data['rows'])==1
+    assert data['driver_count']==1 and reports.scope_tables(data)
     assert [(g['city'], g['unavailable']) for g in data['delivery_timing']] == [('حفر الباطن', 1)]
     assert not data['accounting']['approved'] and data['accounting']['percent']==0
     assert not data['operational_complete']
