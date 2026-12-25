@@ -87,3 +87,26 @@ class CentralDeliveryTests(unittest.TestCase):
             m.compose(r,[dict(doc,total=999)],'to@example.org')
         with self.assertRaises(ValueError):
             m.compose(r,[],'to@example.org')
+
+
+class OperationalMailTests(unittest.TestCase):
+    @patch.dict(os.environ,EMAIL_FROM='from@example.org')
+    def test_no_fiscal_substitution(self):
+        row=sample('enbishan')
+        s=row['snapshot']
+        s['orders'][0].update(payment_status='paid',delivery_status='delivered',test_void=False,total_halalas=1000)
+        s['refunds']=[]
+        amount=m.paid_orders_only(s['orders'],[],[],s)
+        self.assertEqual(amount,1000)
+        s.update(operational_only=True,operational_total=amount,invoice_count=0,invoice_total=0)
+        msg=m.compose(row,[],'to@example.org')
+        self.assertIn('للمراجعة',str(msg['Subject']))
+        self.assertFalse(any('invoices' in part.get_filename() for part in msg.iter_attachments()))
+        for docs,legacy,moves in [([{}],[],s),([],[{}],s),([],[],dict(s,refunds=[{}])),
+                                  ([],[],dict(s,collections=s['collections']*2)),([],[],dict(s,collections=[]))]:
+            with self.assertRaises(ValueError):
+                m.paid_orders_only(s['orders'],docs,legacy,moves)
+        for change in [dict(payment_status='unpaid'),dict(test_void=True),dict(delivery_status='cancelled'),
+                       dict(snapshot={}),dict(total_halalas=1001)]:
+            with self.assertRaises(ValueError):
+                m.paid_orders_only([dict(s['orders'][0],**change)],[],[],s)
