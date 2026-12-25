@@ -125,7 +125,14 @@ def compose(row, docs, address):
         sales = [r for r in exported if r[5] in ('invoice','legacy')]
         if len(sales)!=s['invoice_count'] or sum(int(r[9]) for r in sales)!=s['invoice_total']:
             raise ValueError('invoice_mismatch')
-    if s.get('invoice_count') == 0 and not docs:
+    if s.get('operational_only'):
+        if docs or exported or s['invoice_count'] != 0 or not s['operational_total']:
+            raise ValueError('invoice_mismatch')
+        msg.replace_header('Subject',str(msg['Subject'])+' | طلبات محصلة للمراجعة دون مستندات بيع')
+        msg.set_content(msg.get_content() + '\nتقرير تشغيلي فقط. لا توجد فواتير بيع مرتبطة. لا تعتمد الطلبات كفواتير ولا ترحلها.\n'
+                        + f"إجمالي الطلبات المحصلة بالهللات {s['operational_total']}\n")
+        del files['invoices']
+    elif s.get('invoice_count') == 0 and not docs:
         msg.replace_header('Subject',str(msg['Subject'])+' | بدون فواتير بيع')
         del files['invoices']
     for name, data in files.items():
@@ -235,7 +242,19 @@ def collect(c, row):
         (f.refund_id IS NULL AND f.created_at<=%s))
         ORDER BY f.created_at,f.number""",(brand,sale_ids,
         [r['id'] for r in moves['refunds']],[r['id'] for r in moves['refunds']],row['ended'])).fetchall()
-    count, gross = reconcile(sales,docs,legacy)
+    operational_total = 0
+    try:
+        count, gross = reconcile(sales,docs,legacy)
+    except ValueError as error:
+        if str(error) != 'invoice_mismatch':
+            raise
+        LOG.warning('delivery_close_review brand=%s shift=%s sales=%s invoices=%s legacy=%s credits=%s',
+                    brand,manager['shift_no'],len(sales),sum(d['kind']=='invoice' for d in docs),
+                    len(legacy),sum(d['kind']=='credit_note' for d in docs))
+        # No substitute documents. Only independently reconciled receipts may
+        # go out as operational data when no fiscal sales exist for this shift.
+        operational_total = paid_orders_only(sales,docs,legacy,moves)
+        count, gross = 0, 0
     def totals(scope):
         def amount(key,method):
             return sum(r['amount_halalas'] for r in moves[key] if r['shift_id'] in scope and r['method']==method)
@@ -253,16 +272,40 @@ def collect(c, row):
         if not approved or any(approved['totals'].get(k)!=summary[k]
                 for k in ('completed_orders','net_collections_halalas')):
             raise ValueError('collection_scope')
-    if summary['completed_orders']!=len(sales) or (not count and moves['collections']):
+    if operational_total and operational_total != summary['net_collections_halalas']:
+        raise ValueError('collection_scope')
+    if summary['completed_orders']!=len(sales) or (not count and not operational_total and moves['collections']):
         raise ValueError('collection_scope')
     row['snapshot']=dict(shift=dict(manager,brand_id=brand,closed_at=row['ended']),
         workday=row['wid'],operational_date=str(row['opday']),summary=summary,
+        operational_only=bool(operational_total),operational_total=operational_total,
         invoice_count=count,invoice_total=gross,orders=orders,tasks=tasks,
         legacy_invoice_imports=legacy,display_users={x['user_id']:x['display_name'] for x in shifts},
         display_branches={o['branch_id']:o for o in orders},
         driver_reports=[dict(shift_id=x['id'],user_id=x['user_id'],summary=totals([x['id']]),
             closure=x['submission']) for x in shifts if x['kind']=='driver'],**moves)
     return docs
+
+
+def paid_orders_only(sales,docs,legacy,moves):
+    if docs or legacy or not sales or moves['refunds']:
+        raise ValueError('invoice_mismatch')
+    expected = {}
+    for o in sales:
+        if (o['id'] in expected or o['total_halalas'] <= 0 or o['test_void']
+                or o['payment_status'] != 'paid' or o['delivery_status'] != 'delivered'
+                or o['snapshot'].get('complimentary') or not o['snapshot'].get('items')):
+            raise ValueError('invoice_mismatch')
+        expected[o['id']] = o['total_halalas']
+    paid, seen = {}, set()
+    for r in moves['collections']:
+        if not r['id'] or r['id'] in seen or r['method'] not in ('cash','card') or r['amount_halalas']<=0:
+            raise ValueError('collection_scope')
+        seen.add(r['id'])
+        paid[r['order_id']] = paid.get(r['order_id'],0) + r['amount_halalas']
+    if paid != expected:
+        raise ValueError('collection_scope')
+    return sum(paid.values())
 
 
 def reconcile(sales,docs,legacy):
@@ -364,4 +407,5 @@ async def poll_loop():
             except Exception as exc:
                 LOG.error('delivery_close_failed brand=%s reason=%s',brand,type(exc).__name__)
         await asyncio.sleep(60)
+
 
