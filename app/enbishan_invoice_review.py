@@ -19,7 +19,7 @@ WITH sales AS MATERIALIZED (
 ), records AS (
  SELECT s.*,
  CASE
- WHEN test_void OR free THEN 'excluded'
+ WHEN test_void IS NOT NULL OR free THEN 'excluded'
  WHEN delivery_status IS DISTINCT FROM 'delivered' OR payment_status IS DISTINCT FROM 'paid'
       THEN 'other_status'
  WHEN i.order_id IS NOT NULL AND f.order_id IS NOT NULL THEN 'conflict'
@@ -61,7 +61,10 @@ def review():
     counts = Counter()
     for row in rows:
         counts[row['outcome']] += row['orders']
-        if row['outcome'] == 'missing':
+        if row['outcome'] != 'missing':
+            LOG.warning('enbishan_invoice_review state=%s seller=%s count=%s first=%s last=%s halalas=%s',
+                        row['outcome'], row['entity'], row['orders'], row['first_day'], row['last_day'], row['halalas'])
+        else:
             LOG.warning('enbishan_invoice_review seller=%s missing=%s first=%s last=%s halalas=%s',
                      row['entity'], row['orders'], row['first_day'], row['last_day'], row['halalas'])
     LOG.warning('enbishan_invoice_review enabled=%s orders=%s counts=%s', active,
