@@ -86,12 +86,12 @@ def dual(request, monkeypatch, safe_test_environment):
         driver = post('driver','/api/shifts',{'kind':'driver','manager_shift_id':manager,
             'vehicle_inspection':{'odometer_km':1000,'fuel_percent':100,'checks':{k:'ok' for k in CHECKS}}},brand,key='same-driver-open-key')['shift']['id']
         return manager, driver
-    def order(brand):
+    def order(brand, *, sale_snapshot=None):
         identifier = uuid4().hex
         branch = 'kps-branch-1' if brand=='kps' else 'enbishan-test-1'
         with db.tx() as c:
             c.execute("INSERT INTO orders(id,brand_id,branch_id,customer_id,service,preparation_status,delivery_status,payment_method,subtotal_halalas,delivery_fee_halalas,total_halalas,snapshot,customer) VALUES(%s,%s,%s,%s,'delivery','ready','pending','cash',1000,0,1000,%s,%s)",
-                (identifier,brand,branch,'dual-'+brand+'-customer',db.json({'items':[],'branch_name':branch,'delivery_workflow':'manager_dispatch'}),db.json({'name':'SYNTHETIC'})))
+                (identifier,brand,branch,'dual-'+brand+'-customer',db.json({'items':[],'branch_name':branch,'delivery_workflow':'manager_dispatch',**(sale_snapshot or {})}),db.json({'name':'SYNTHETIC'})))
         return identifier
     actor('owner')
     challenge = client.post('/api/identity/owner/sms/request')
@@ -603,3 +603,55 @@ def test_projected_owner_sms_provider_uses_home_identity(monkeypatch):
     monkeypatch.setattr(sms_rollout, 'employee_sms_enabled', lambda user: seen.append(user['brand_id']) or user['brand_id']=='kps')
     employee_sms._owner_sms_enabled({'id':'test', 'brand_id':'enbishan', 'home_brand_id':'kps'})
     assert seen == ['kps']
+
+
+@pytest.mark.postgres
+def test_owner_reem_enbishan_backfill_and_live_sale(shared_dual):
+    from app import fiscal, fiscal_issuance
+    dual,_,_,by_brand=shared_dual
+    _,actor,post,_,order=dual
+    brand='enbishan'
+    shift=by_brand[brand][1]
+    path='/api/fiscal/policy/enbishan'
+    method='split'
+    profile={**fiscal.SELLER,'vat_enabled':True}
+    with db.tx() as c:
+        before=fiscal_issuance.policy(c,'kps')
+        c.execute("UPDATE app_settings SET settings=settings || %s WHERE brand_id='enbishan'",
+                  (db.json({'invoice_profiles':{'entities':{'reem':profile},'assignments':{'enbishan-test-1':'reem'}}}),))
+    post('owner',path+'/batch',{'expected_policy_id':None},'kps',status=403)
+    post('manager',path+'/batch',{'expected_policy_id':None},brand,status=403)
+    for index in range(2):
+        oid=order(brand, sale_snapshot={'receipt_profile':profile,
+            'items':[{'name':'TEST','line_total_halalas':1000,'quantity':1,'units':[]}]})
+        result=post('manager','/api/orders/'+oid+'/assign',{'driver_shift_id':shift},brand)
+        import base64,io
+        from raster_fixtures import Image
+        task=result['task']['id']
+        post('driver','/api/tasks/'+task+'/transition',{'status':'accepted'},brand)
+        image=io.BytesIO();Image.new('RGB',(12,12),'white').save(image,'PNG')
+        def photo(stage):
+            return post('driver','/api/tasks/'+task+'/photos',{'stage':stage,'content_type':'image/png',
+                'data_base64':base64.b64encode(image.getvalue()).decode()},brand)['id']
+        post('driver','/api/tasks/'+task+'/transition',{'status':'picked_up','photo_id':photo('picked_up')},brand)
+        payment={'method':method,'amount_halalas':1000}
+        if method=='cash':payment['tendered_halalas']=2000
+        if method=='card':payment['reference']='SYNTHETIC-CARD'
+        if method=='split':payment.update(cash_halalas=400,card_halalas=600,tendered_halalas=500,reference='SYNTHETIC-SPLIT-'+str(index))
+        paid=post('driver','/api/orders/'+oid+'/collect',payment,brand)
+        assert paid['change_halalas']=={'cash':1000,'card':0,'split':100}[method]
+        post('driver','/api/tasks/'+task+'/transition',{'status':'delivered','photo_id':photo('delivered'),'proof':'SYNTHETIC handover'},brand)
+        if index==0:
+            state=actor('owner',brand).get(path).json()
+            assert any(row['outcome']=='missing' for row in state['rows'])
+            activation=post('owner',path+'/activate',{'expected_policy_id':state['policy_id']},brand)
+            body={'expected_policy_id':activation['policy_id']}
+            first=post('owner',path+'/batch',body,brand,key='reconcile-first')
+            assert first['issued']==1 and first['halalas']==1000
+            assert post('owner',path+'/batch',body,brand,key='reconcile-first')==first
+            assert post('owner',path+'/batch',body,brand)['issued']==0
+        with db.tx() as c:
+            doc=fiscal_issuance.original(c,oid)
+            assert doc['seller']['entity_id']=='reem' and doc['total_halalas']==1000
+            assert not doc['issued_before_collection']
+            assert fiscal_issuance.policy(c,'kps')==before
