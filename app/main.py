@@ -44,6 +44,10 @@ async def lifespan(app):
             evidence = await asyncio.to_thread(central_preflight, enabled=os.getenv('KPS_CENTRAL_ACTIVATION_PREFLIGHT') == 'true')
             if evidence is not None:
                 print(json.dumps(evidence, sort_keys=True), flush=True)
+            if os.getenv('ENBISHAN_REVIEW_REVISION') and os.getenv('APP_ENV') == 'production':
+                from .enbishan_invoice_review import inspect_release
+                background_tasks.append(asyncio.create_task(
+                    asyncio.to_thread(inspect_release), name='enbishan-invoice-review'))
             from . import recovery
             if recovery.configuration()['poll_configured']:
                 background_tasks.append(asyncio.create_task(recovery.poll_loop(), name='backup-status-monitor'))
