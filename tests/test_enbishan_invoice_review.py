@@ -25,17 +25,17 @@ def test_all_history_isolated_and_tenders_count_once(database):
         c.execute("""CREATE TEMP TABLE orders(
             id text primary key, brand_id text default 'enbishan', service text default 'delivery',
             created_at timestamptz default '2026-10-01', completed_at timestamptz,
-            test_void bool default false, delivery_status text default 'delivered',
+            test_void jsonb, delivery_status text default 'delivered',
             payment_status text default 'paid', total_halalas bigint default 1000,
             snapshot jsonb default '{"receipt_profile":{"entity_id":"reem"}}') ON COMMIT DROP""")
         c.execute("CREATE TEMP TABLE effective_collections(order_id text, amount_halalas bigint) ON COMMIT DROP")
-        c.execute("CREATE TEMP TABLE legacy_invoice_imports(order_id text, brand_id text) ON COMMIT DROP")
+        c.execute("CREATE TEMP TABLE legacy_invoice_imports(order_id text, brand_id text, total_halalas bigint) ON COMMIT DROP")
         c.execute("CREATE TEMP TABLE refunds(order_id text) ON COMMIT DROP")
         c.execute("CREATE TEMP TABLE fiscal_documents(order_id text, kind text) ON COMMIT DROP")
         c.execute("INSERT INTO orders(id) SELECT n::text FROM generate_series(1,11) n")
         c.execute("UPDATE orders SET brand_id='kps' WHERE id='1'")
         c.execute("UPDATE orders SET service='pickup' WHERE id='2'")
-        c.execute("UPDATE orders SET test_void=true WHERE id='3'")
+        c.execute("UPDATE orders SET test_void='{}' WHERE id='3'")
         c.execute("""UPDATE orders SET snapshot='{"complimentary":true}' WHERE id='4'""")
         c.execute("UPDATE orders SET payment_status='unpaid' WHERE id='5'")
         c.execute("INSERT INTO fiscal_documents VALUES ('6','invoice'),('7','invoice')")
@@ -50,3 +50,11 @@ def test_all_history_isolated_and_tenders_count_once(database):
             'missing','other_status','issued','imported','excluded',
             'conflict','refund_review','collection_review'}
         assert c.execute('SELECT count(*) n FROM fiscal_documents').fetchone()['n'] == 2
+
+
+@pytest.mark.postgres
+def test_schema_compatibility_with_migrated_database(database):
+    from app import db
+    with db.tx() as c:
+        c.execute('SET TRANSACTION READ ONLY')
+        assert isinstance(audit.coverage(c), list)
