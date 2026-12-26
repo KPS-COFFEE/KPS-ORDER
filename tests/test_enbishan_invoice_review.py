@@ -29,7 +29,7 @@ def test_all_history_isolated_and_tenders_count_once(database):
             payment_status text default 'paid', total_halalas bigint default 1000,
             snapshot jsonb default '{"receipt_profile":{"entity_id":"reem"}}') ON COMMIT DROP""")
         c.execute("CREATE TEMP TABLE effective_collections(order_id text, amount_halalas bigint) ON COMMIT DROP")
-        c.execute("CREATE TEMP TABLE legacy_invoice_imports(order_id text, brand_id text) ON COMMIT DROP")
+        c.execute("CREATE TEMP TABLE legacy_invoice_imports(order_id text, brand_id text, total_halalas bigint) ON COMMIT DROP")
         c.execute("CREATE TEMP TABLE refunds(order_id text) ON COMMIT DROP")
         c.execute("CREATE TEMP TABLE fiscal_documents(order_id text, kind text) ON COMMIT DROP")
         c.execute("INSERT INTO orders(id) SELECT n::text FROM generate_series(1,11) n")

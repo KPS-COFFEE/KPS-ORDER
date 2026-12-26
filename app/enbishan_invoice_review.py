@@ -19,15 +19,15 @@ WITH sales AS MATERIALIZED (
 ), records AS (
  SELECT s.*,
  CASE
- WHEN test_void IS NOT NULL OR free THEN 'excluded'
- WHEN delivery_status IS DISTINCT FROM 'delivered' OR payment_status IS DISTINCT FROM 'paid'
+ WHEN s.test_void IS NOT NULL OR s.free THEN 'excluded'
+ WHEN s.delivery_status IS DISTINCT FROM 'delivered' OR s.payment_status IS DISTINCT FROM 'paid'
       THEN 'other_status'
  WHEN i.order_id IS NOT NULL AND f.order_id IS NOT NULL THEN 'conflict'
  WHEN i.order_id IS NOT NULL THEN 'imported'
- WHEN legacy IS NOT NULL THEN 'legacy_review'
+ WHEN s.legacy IS NOT NULL THEN 'legacy_review'
  WHEN f.order_id IS NOT NULL THEN 'issued'
  WHEN EXISTS(SELECT 1 FROM refunds r WHERE r.order_id=s.id) THEN 'refund_review'
- WHEN p.amount IS DISTINCT FROM total_halalas OR total_halalas<=0 THEN 'collection_review'
+ WHEN p.amount IS DISTINCT FROM s.total_halalas OR s.total_halalas<=0 THEN 'collection_review'
  ELSE 'missing' END AS outcome
  FROM sales s LEFT JOIN paid p ON p.order_id=s.id
  LEFT JOIN legacy_invoice_imports i ON i.order_id=s.id AND i.brand_id='enbishan'
