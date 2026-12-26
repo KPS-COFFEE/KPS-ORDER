@@ -1,4 +1,5 @@
 """Owner-controlled Enbishan delivery issuance. No changes to orders or payments."""
+from psycopg.errors import UniqueViolation
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from . import db, fiscal, fiscal_issuance as ledger, invoice_profiles
@@ -109,6 +110,11 @@ def batch(body: Batch, user=Depends(owner), idem: str | None=Header(None, alias=
                         doc = ledger.issue_sale(c, oid, user, required=True)
                         if doc['total_halalas'] != order['total_halalas'] or not reem(doc['seller']):
                             raise ValueError('Invoice mismatch')
+                except UniqueViolation as exc:
+                    if exc.diag.table_name != "fiscal_documents":
+                        raise
+                    skipped += 1
+                    continue
                 except HTTPException as exc:
                     if exc.status_code != 409:
                         raise
