@@ -615,6 +615,15 @@ def test_owner_reem_enbishan_backfill_and_live_sale(shared_dual):
     path='/api/fiscal/policy/enbishan'
     method='split'
     profile={**fiscal.SELLER,'vat_enabled':True}
+    # Separate brand counters can allocate the very same commercial reference.
+    ref='HFR1-261026-0001'
+    items=[{'name':'TEST','line_total_halalas':1000,'quantity':1,'units':[]}]
+    other=order('kps', sale_snapshot={'order_reference':ref,'items':items})
+    policy=actor('owner','kps').get('/api/fiscal/policy').json()
+    post('owner','/api/fiscal/policy',{'issuance_mode':'owner_requested','enabled':True,'phase':'unconfirmed',
+        'reason':'SYNTHETIC TEST ONLY','expected_policy_id':policy['policy_id']},'kps')
+    printed=post('owner','/api/fiscal/orders/'+other+'/print',{},'kps')
+    assert printed['order']['fiscal_document']['number']==ref
     with db.tx() as c:
         before=fiscal_issuance.policy(c,'kps')
         c.execute("UPDATE app_settings SET settings=settings || %s WHERE brand_id='enbishan'",
@@ -622,7 +631,7 @@ def test_owner_reem_enbishan_backfill_and_live_sale(shared_dual):
     post('owner',path+'/batch',{'expected_policy_id':None},'kps',status=403)
     post('manager',path+'/batch',{'expected_policy_id':None},brand,status=403)
     for index in range(2):
-        oid=order(brand, sale_snapshot={'receipt_profile':profile,'order_reference':'HFR1-261026-0001',
+        oid=order(brand, sale_snapshot={'receipt_profile':profile,'order_reference':ref+str(index) if index else ref,
             'items':[{'name':'TEST','line_total_halalas':1000,'quantity':1,'units':[]}]})
         result=post('manager','/api/orders/'+oid+'/assign',{'driver_shift_id':shift},brand)
         import base64,io
@@ -655,7 +664,8 @@ def test_owner_reem_enbishan_backfill_and_live_sale(shared_dual):
             assert doc['seller']['entity_id']=='reem' and doc['total_halalas']==1000
             assert not doc['issued_before_collection']
             assert doc['number'].startswith('ENB-INV-')
-            assert doc['source_order_reference']=='HFR1-261026-0001'
+            assert doc['source_order_reference']==(ref+str(index) if index else ref)
+            assert fiscal_issuance.original(c,other)['number']==ref
             if index==0:
                 first_number=doc['number']
             else:
