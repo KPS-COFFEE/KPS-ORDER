@@ -1,0 +1,1 @@
+District polygon extracts from homaily/Saudi-Arabia-Regions-Cities-and-Districts at 7e322945fa9f6d696a54ba3e9038e0e750e9692d. Source: https://github.com/homaily/Saudi-Arabia-Regions-Cities-and-Districts . Distributed under the accompanying GPLv2 license. Grouped by geographic tile for delivery lookup.
