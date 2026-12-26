@@ -86,12 +86,12 @@ def dual(request, monkeypatch, safe_test_environment):
         driver = post('driver','/api/shifts',{'kind':'driver','manager_shift_id':manager,
             'vehicle_inspection':{'odometer_km':1000,'fuel_percent':100,'checks':{k:'ok' for k in CHECKS}}},brand,key='same-driver-open-key')['shift']['id']
         return manager, driver
-    def order(brand):
+    def order(brand, *, sale_snapshot=None):
         identifier = uuid4().hex
         branch = 'kps-branch-1' if brand=='kps' else 'enbishan-test-1'
         with db.tx() as c:
             c.execute("INSERT INTO orders(id,brand_id,branch_id,customer_id,service,preparation_status,delivery_status,payment_method,subtotal_halalas,delivery_fee_halalas,total_halalas,snapshot,customer) VALUES(%s,%s,%s,%s,'delivery','ready','pending','cash',1000,0,1000,%s,%s)",
-                (identifier,brand,branch,'dual-'+brand+'-customer',db.json({'items':[],'branch_name':branch,'delivery_workflow':'manager_dispatch'}),db.json({'name':'SYNTHETIC'})))
+                (identifier,brand,branch,'dual-'+brand+'-customer',db.json({'items':[],'branch_name':branch,'delivery_workflow':'manager_dispatch',**(sale_snapshot or {})}),db.json({'name':'SYNTHETIC'})))
         return identifier
     actor('owner')
     challenge = client.post('/api/identity/owner/sms/request')
@@ -622,10 +622,8 @@ def test_owner_reem_enbishan_backfill_and_live_sale(shared_dual):
     post('owner',path+'/batch',{'expected_policy_id':None},'kps',status=403)
     post('manager',path+'/batch',{'expected_policy_id':None},brand,status=403)
     for index in range(2):
-        oid=order(brand)
-        with db.tx() as c:
-            c.execute('UPDATE orders SET snapshot=snapshot || %s WHERE id=%s',
-                      (db.json({'receipt_profile':profile,'items':[{'name':'TEST','line_total_halalas':1000,'quantity':1,'units':[]}]}),oid))
+        oid=order(brand, sale_snapshot={'receipt_profile':profile,
+            'items':[{'name':'TEST','line_total_halalas':1000,'quantity':1,'units':[]}]})
         result=post('manager','/api/orders/'+oid+'/assign',{'driver_shift_id':shift},brand)
         import base64,io
         from raster_fixtures import Image
