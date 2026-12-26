@@ -133,10 +133,18 @@ def issue_sale(conn, order_id, actor, *, required=False):
     issue_order['print_labels_en']=order['print_labels_en']
     try:
         number_prefix = 'ENB-' if order['brand_id'] == 'enbishan' else 'KPS-'
-        doc = fiscal.build(issue_order,order['snapshot'].get('order_reference') or number_prefix+str(n),datetime.now(timezone.utc),
+        reference = order['snapshot'].get('order_reference')
+        # Branch counters are scoped by brand, but the invoice PK is global.
+        # Keep the commercial order reference intact and give Reem's Enbishan
+        # invoices their own namespace in the existing document sequence.
+        separate = order['brand_id'] == 'enbishan' and p['decision'].get('reem_delivery')
+        number = 'ENB-INV-' + str(n) if separate else (reference or number_prefix + str(n))
+        doc = fiscal.build(issue_order,number,datetime.now(timezone.utc),
                            seller=order['snapshot'].get('receipt_profile') if order['brand_id']=='enbishan' else None)
     except ValueError as exc:
         raise db.error(409,'FISCAL_TOTAL_MISMATCH','مبالغ الطلب غير متطابقة؛ لم يتم الإصدار.') from exc
+    if separate:
+        doc['source_order_reference'] = reference
     doc.update(status='issued', uuid=str(uuid4()), policy_id=p['id'], supply_at=str(order.get('completed_at') or doc['issued_at']),
                applicability_status=p['decision'].get('phase', 'unconfirmed'),
                issuance_mode=p['decision'].get('issuance_mode', 'verified_phase1'),

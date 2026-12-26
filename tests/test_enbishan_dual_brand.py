@@ -622,7 +622,7 @@ def test_owner_reem_enbishan_backfill_and_live_sale(shared_dual):
     post('owner',path+'/batch',{'expected_policy_id':None},'kps',status=403)
     post('manager',path+'/batch',{'expected_policy_id':None},brand,status=403)
     for index in range(2):
-        oid=order(brand, sale_snapshot={'receipt_profile':profile,
+        oid=order(brand, sale_snapshot={'receipt_profile':profile,'order_reference':'HFR1-261026-0001',
             'items':[{'name':'TEST','line_total_halalas':1000,'quantity':1,'units':[]}]})
         result=post('manager','/api/orders/'+oid+'/assign',{'driver_shift_id':shift},brand)
         import base64,io
@@ -654,4 +654,10 @@ def test_owner_reem_enbishan_backfill_and_live_sale(shared_dual):
             doc=fiscal_issuance.original(c,oid)
             assert doc['seller']['entity_id']=='reem' and doc['total_halalas']==1000
             assert not doc['issued_before_collection']
+            assert doc['number'].startswith('ENB-INV-')
+            assert doc['source_order_reference']=='HFR1-261026-0001'
+            if index==0:
+                first_number=doc['number']
+            else:
+                assert first_number!=doc['number']
             assert fiscal_issuance.policy(c,'kps')==before
