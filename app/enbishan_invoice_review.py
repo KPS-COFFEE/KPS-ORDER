@@ -6,7 +6,7 @@ LOG = logging.getLogger('kps_order')
 
 # Aggregate each source separately. Joining tender legs directly to invoices
 # would multiply invoice values for split payments.
-COVERAGE = """
+RECORDS = """
 WITH sales AS MATERIALIZED (
  SELECT id, created_at, completed_at, test_void, delivery_status, payment_status,
         total_halalas, snapshot->'receipt_profile' seller,
@@ -33,6 +33,8 @@ WITH sales AS MATERIALIZED (
  LEFT JOIN legacy_invoice_imports i ON i.order_id=s.id AND i.brand_id='enbishan'
  LEFT JOIN fiscal_documents f ON f.order_id=s.id AND f.kind='invoice'
 )
+"""
+COVERAGE = RECORDS + """
 SELECT outcome,
  CASE WHEN seller->>'entity_id' IN ('reem','sami') THEN seller->>'entity_id' ELSE 'other' END AS entity,
  count(*) AS orders, min((created_at AT TIME ZONE 'Asia/Riyadh')::date) AS first_day,

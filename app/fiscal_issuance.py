@@ -104,6 +104,12 @@ def issue_sale(conn, order_id, actor, *, required=False):
     if not status(conn,order['brand_id'])['issuance_enabled']:
         if required: raise db.error(409,'FISCAL_ISSUANCE_DISABLED','الإصدار معطل حتى توثيق المرحلة النظامية واعتماد التفعيل.')
         return None
+    if order['brand_id']=='enbishan' and p['decision'].get('reem_delivery'):
+        from .enbishan_reconcile import eligible
+        if not eligible(conn, order):
+            if required:
+                raise db.error(409,'ENB_SALE_REVIEW','يلزم مطابقة البائع والتسليم والتحصيل أولاً.')
+            return None
     from .order_financial_treatments import effective_total,price_credit_rows
     source_credits=price_credit_rows(conn,[order_id])
     issue_order=order
@@ -265,6 +271,9 @@ def print_invoice(order_id: str, user=Depends(auth.require_roles('owner','admin'
             if existing:
                 return {'number':existing['number']}
             if supported_brand(order['brand_id']) and order['service']=='delivery' and status(conn,order['brand_id'])['issuance_enabled']:
+                if (order['brand_id']=='enbishan' and policy(conn,'enbishan')['decision'].get('reem_delivery')
+                        and (order['delivery_status']!='delivered' or order['payment_status']!='paid')):
+                    return {'number':None}
                 doc = issue_sale(conn,order_id,user,required=True)
                 return {'number':doc['number']}
             return {'number':None}
