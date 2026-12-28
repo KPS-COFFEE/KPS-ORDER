@@ -27,9 +27,9 @@ jobs:
           df -h /tmp
           adb start-server
           "$ANDROID_HOME/emulator/emulator" -list-avds
-          "$ANDROID_HOME/emulator/emulator" -avd smoke -memory 2048 -cores 2 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -no-metrics -camera-back none -camera-front none > /tmp/emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd smoke -memory 2048 -cores 2 -no-window -no-audio -no-boot-anim -gpu swiftshader -no-snapshot -no-metrics -camera-back none -camera-front none > /tmp/emulator.log 2>&1 &
           emupid=$!
-          trap 'tail -60 /tmp/emulator.log' EXIT
+          trap 'tail -4 /tmp/emulator.log' EXIT
           mkdir -p /tmp/check/classes
           cp public/assets/enbishan-pin.js /tmp/check/
           cd /tmp/check
@@ -48,10 +48,18 @@ jobs:
               WebView web=new WebView(this); setContentView(web);
               web.getSettings().setJavaScriptEnabled(true);
               web.getSettings().setDomStorageEnabled(true);
+              android.util.Log.i("EnbQA",web.getSettings().getUserAgentString());
+              web.setWebChromeClient(new WebChromeClient(){
+                public boolean onConsoleMessage(ConsoleMessage m){android.util.Log.i("EnbQA","JS "+m.lineNumber()+" "+m.message().substring(0,Math.min(120,m.message().length())));return true;}
+              });
               web.setWebViewClient(new WebViewClient(){
+                public void onReceivedError(WebView v,WebResourceRequest req,WebResourceError err){android.util.Log.i("EnbQA",req.getUrl().getPath()+" "+err.getDescription());}
+                public void onReceivedHttpError(WebView v,WebResourceRequest req,WebResourceResponse r){android.util.Log.i("EnbQA",req.getUrl().getPath()+" HTTP "+r.getStatusCode());}
                 public void onPageFinished(WebView w,String url){
                   if(!url.equals("https://order.enbishan.com/"))return;
-                  w.postDelayed(()->w.evaluateJavascript("document.documentElement.dataset.storefrontBrand==='enbishan' && !!document.getElementById('enbishan-location-button') && !!document.querySelector('#products article')",result->android.util.Log.i("EnbQA","OPEN="+result)),10000);
+                  for(int delay : new int[]{5000,18000,35000}){
+                  w.postDelayed(()->w.evaluateJavascript("JSON.stringify([document.title,document.documentElement.dataset.storefrontBrand,document.body.innerText.slice(0,165),document.querySelectorAll('#products article').length])",result->android.util.Log.i("EnbQA","DETAIL="+result)),delay);
+                  w.postDelayed(()->w.evaluateJavascript("document.documentElement.dataset.storefrontBrand==='enbishan' && !!document.getElementById('enbishan-location-button') && !!document.querySelector('#products article')",result->android.util.Log.i("EnbQA","OPEN="+result)),delay); }
                 }
               });
               web.evaluateJavascript(Pin.CODE+";window.enbishanPinLink('https://maps.google.com/?q=28.42,%2045.97')==='https://maps.google.com/?q=28.42,45.97'", result->android.util.Log.i("EnbQA","PIN="+result));
@@ -76,7 +84,7 @@ jobs:
           adb shell getprop ro.build.version.release
           adb install check.apk
           adb shell am start -n local.enbishan.qa/.Check
-          sleep 35
+          sleep 55
           adb logcat -d -s EnbQA:I | tee result
           grep -q PIN=true result
           grep -q OPEN=true result
