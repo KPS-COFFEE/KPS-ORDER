@@ -786,6 +786,7 @@
     $('mobile-basket').setAttribute('aria-controls','enbishan-basket-dialog');
     $('header-cart').setAttribute('aria-haspopup','dialog');
     $('header-cart').setAttribute('aria-controls','enbishan-basket-dialog');
+    $('neighborhood').addEventListener('input',renderEnbishanJourney);
     const location=dialog('enbishan-location-dialog','enbishan-location-title','choose_or_change_branch');location.body.append(servicePanel);
     const form=servicePanel.querySelector('.service-form');
     form.before(servicePanel.querySelector('.branch-location-tools'),$('nearest-panel'));
@@ -831,7 +832,8 @@
     const delivery=state.service==='delivery';
     const prompt=delivery?entryText('حدّد موقع التوصيل','Set delivery location'):t('choose_or_change_branch');
     const selected=branch()&&(!delivery||state.location&&state.nearest.branches.some(b=>b.id===state.branchId));
-    const summary=selected?serviceName(state.service)+' · '+sourceText(branch()):prompt;
+    const district=delivery&&state.location?$('neighborhood').value.trim():'';
+    const summary=selected?[serviceName(state.service),district,sourceText(branch())].filter(Boolean).join(' · '):prompt;
     text('enbishan-location-button',summary);
     text('enbishan-checkout-location',summary);
     text('enbishan-location-title',delivery?entryText('موقع التوصيل','Delivery location'):t('choose_or_change_branch'));
@@ -1510,10 +1512,10 @@
     if(/نودلز/.test(name))return 'النودلز';
     return product.category||'';
   }
-  const enbishanSections=['ورق العنب والملفوف','المحاشي','المقليات','عنبيشن','البوكسات','المسخن','الفتة والموهيتو','النودلز','المخبوزات','المشروبات'];
+  const enbishanSections=['✨ جديدنا','ورق العنب والملفوف','المحاشي','المقليات','عنبيشن','البوكسات','المسخن','الفتة والموهيتو','النودلز','المخبوزات','المشروبات'];
   function menuSectionLabel(section) {
     if(requestedBrandId==='kps'&&section==='❄️ المشروبات الشتوية')return language==='en'?'❄️ Winter Drinks':'❄️ المشروبات الشتوية';
-    const english={'عنبيشن':'Enbishan','ورق العنب والملفوف':'Grape leaves & cabbage','البوكسات':'Boxes','المحاشي':'Stuffed vegetables','المقليات':'Fried bites','النودلز':'Noodles','المسخن':'Musakhan','الفتة والموهيتو':'Fattah & Mojito','المخبوزات':'Bakery','المشروبات':'Drinks'};
+    const english={'✨ جديدنا':'New arrivals','عنبيشن':'Enbishan','ورق العنب والملفوف':'Grape leaves & cabbage','البوكسات':'Boxes','المحاشي':'Stuffed vegetables','المقليات':'Fried bites','النودلز':'Noodles','المسخن':'Musakhan','الفتة والموهيتو':'Fattah & Mojito','المخبوزات':'Bakery','المشروبات':'Drinks'};
     return requestedBrandId==='enbishan'?entryText(section,english[section]||section):sourceText(state.products.find(p=>p.category===section),'category');
   }
   function menuRank(product, overview=false) {
@@ -1538,6 +1540,7 @@
   function menuDescription(product,selectedSize=null) {
     if(product.brand_id!=='enbishan')return sourceText(product,'description')||'';
     const sizes=groups(product).find(g=>g.code==='SIZE')?.values||[];
+    if(product.id==='enbishan-kunafa-milk-21')return sourceText(product,'description');
     const pictured=menuCover(product).label;
     const size=selectedSize||sizes.find(v=>sourceText(v)===pictured)||sizes[0];
     const contents=menuSizeContents(product,size);
@@ -1595,6 +1598,34 @@
     const representative=family.find(p=>p.id===mahashiIds[0]&&eligibleForProduct(p).ok)||family.find(p=>eligibleForProduct(p).ok)||family[0];
     return state.products.filter(p=>!family.includes(p)||p===representative);
   }
+  // Only quote the pictured size when its available variants agree on the price.
+  function enbishanCoverOffer(product,cover){
+    if(product.brand_id!=='enbishan'||!cover.sizeCode)return null;
+    const family=mahashiFamily(product);
+    const pictured=[],others=[];
+    for(const item of family.length?family:[product]){
+      if(family.length && !eligibleForProduct(item).ok)continue;
+      const options=groups(item);
+      for(const row of item.variant_price_matrix||[]){
+        if(!row.options?.SIZE||!Number.isInteger(row.price_halalas))continue;
+        if(!options.every(g=>g.values.some(v=>(v.code||v.id)===row.options[g.code] && v.enabled!==false && v.available!==false)))continue;
+        if(item.id===product.id && row.options.SIZE===cover.sizeCode)pictured.push(row);
+        else others.push(row.price_halalas);
+      }
+    }
+    const first=pictured[0];
+    if(!first||!others.length||pictured.some(row=>row.price_halalas!==first.price_halalas))return null;
+    const before=first.compare_at_halalas;
+    return {price:first.price_halalas,other:Math.min(...others),
+      before:before>first.price_halalas&&pictured.every(row=>row.compare_at_halalas===before)?before:null};
+  }
+  function appendEnbishanCoverPrice(bottom,offer){
+    const summary=node('div','enbishan-cover-price');
+    if(offer.before)summary.append(node('del','muted',money(offer.before)),document.createTextNode(' '));
+    summary.append(node('strong','money',money(offer.price)));
+    summary.append(node('div','small muted',entryText('أحجام أخرى تبدأ من ','Other sizes from ')+money(offer.other)));
+    bottom.append(summary);
+  }
   function menuStartingPrice(product){const family=mahashiFamily(product);return family.length?Math.min(...family.filter(p=>eligibleForProduct(p).ok).map(p=>p.price_halalas).concat(family.every(p=>!eligibleForProduct(p).ok)?[product.price_halalas]:[])):product.price_halalas;}
   function renderMahashiSizes(product,container){
     const family=mahashiFamily(product);if(family.length<2)return;
@@ -1625,7 +1656,15 @@
       imageButton.setAttribute('aria-label', t('details_of_0', {'0': () => sourceText(product)}));
       imageButton.setAttribute('aria-haspopup', 'dialog');
       imageButton.addEventListener('click', viewDetails);
-      const cover=menuCover(product); const originalUrl=safeImage(cover.image_url); const imageUrl=displayImage(originalUrl); if (imageUrl) { const img=node('img'); img.alt=sourceText(product);if(isKhaliya(product))img.classList.add('khaliya-owner-image'); img.loading=container.childElementCount<4?'eager':'lazy'; img.fetchPriority=container.childElementCount<2?'high':'auto'; img.decoding='async'; img.src=imageUrl; img.addEventListener('error', () => { if(img.src!==new URL(originalUrl,location.href).href){img.src=originalUrl;return;}img.remove(); imageButton.append(node('span','image-fallback',t("photo_currently_unavailable"))); }, {once:true}); imageButton.append(img); } else imageButton.append(node('span','image-fallback',t("no_product_photo"))); const info=node('div','product-content'); const title=node('h3'); const titleButton=node('button','',sourceText(product)); titleButton.type='button'; titleButton.setAttribute('aria-haspopup','dialog'); titleButton.addEventListener('click',viewDetails); title.append(titleButton); info.append(title); if(pickupOnlyLabel(product))info.append(node('p','pill warning',pickupOnlyLabel(product))); if(product.brand_id==='enbishan'){const description=menuDescription(product);if(description)info.append(node('p','enbishan-product-description',description));const family=mahashiFamily(product);const detail=family.length>1?entryText('الأحجام: ','Sizes: ')+[...family].reverse().flatMap(p=>(groups(p).find(g=>g.code==='SIZE')?.values||[]).map(v=>sourceText(v))).join(' • '):cover.label?entryText('الصورة: ','Pictured: ')+cover.label:'';if(detail)info.append(node('p','enbishan-size-summary',detail));} if (restricted(product)) info.append(node('span','pill warning',hafarOnly(product)?t("available_only_in_hafar_al_batin"):entryText('الإتاحة حسب الفرع','Availability varies by branch'))); const hasChoices=mahashiFamily(product).length>1||groups(product).some(group=>!fixedOption(product,group)); if(hasChoices) info.append(node('span','pill',isMug(product)?t("a_color_for_each_mug"):t("options_for_each_unit"))); const bottom=node('div','product-card-bottom'); const startingVariant=mahashiFamily(product).length>1?null:globalThis.KPSMenuVariants?.starting(product);if(startingVariant?.compare_at_halalas>product.price_halalas)bottom.append(node('del','muted',money(startingVariant.compare_at_halalas)));bottom.append(node('span','money',(product.brand_id==='enbishan'&&(mahashiFamily(product).length>1||groups(product).find(g=>g.code==='SIZE')?.values?.length>1)?entryText('يبدأ من ','From '):'')+money(menuStartingPrice(product))));
+      const cover=menuCover(product); const originalUrl=safeImage(cover.image_url); const imageUrl=displayImage(originalUrl); if (imageUrl) { const img=node('img'); img.alt=sourceText(product);if(isKhaliya(product))img.classList.add('khaliya-owner-image'); img.loading=container.childElementCount<4?'eager':'lazy'; img.fetchPriority=container.childElementCount<2?'high':'auto'; img.decoding='async'; img.src=imageUrl; img.addEventListener('error', () => { if(img.src!==new URL(originalUrl,location.href).href){img.src=originalUrl;return;}img.remove(); imageButton.append(node('span','image-fallback',t("photo_currently_unavailable"))); }, {once:true}); imageButton.append(img); } else imageButton.append(node('span','image-fallback',t("no_product_photo"))); const info=node('div','product-content'); const title=node('h3'); const titleButton=node('button','',sourceText(product)); titleButton.type='button'; titleButton.setAttribute('aria-haspopup','dialog'); titleButton.addEventListener('click',viewDetails); title.append(titleButton); info.append(title); if(pickupOnlyLabel(product))info.append(node('p','pill warning',pickupOnlyLabel(product))); 
+      const offer=enbishanCoverOffer(product,cover);
+      if(offer){
+        info.append(node('p','enbishan-size-summary',entryText('الصورة: ','Pictured: ')+cover.label));
+      }else if(product.brand_id==='enbishan'){const description=menuDescription(product);if(description)info.append(node('p','enbishan-product-description',description));const family=mahashiFamily(product);const detail=family.length>1?entryText('الأحجام: ','Sizes: ')+[...family].reverse().flatMap(p=>(groups(p).find(g=>g.code==='SIZE')?.values||[]).map(v=>sourceText(v))).join(' • '):cover.label?entryText('الصورة: ','Pictured: ')+cover.label:'';if(detail)info.append(node('p','enbishan-size-summary',detail));} if (restricted(product)) info.append(node('span','pill warning',hafarOnly(product)?t("available_only_in_hafar_al_batin"):entryText('الإتاحة حسب الفرع','Availability varies by branch'))); const hasChoices=mahashiFamily(product).length>1||groups(product).some(group=>!fixedOption(product,group)); if(hasChoices) info.append(node('span','pill',isMug(product)?t("a_color_for_each_mug"):t("options_for_each_unit"))); const bottom=node('div','product-card-bottom');
+      if(offer)appendEnbishanCoverPrice(bottom,offer);
+      else {
+        const startingVariant=mahashiFamily(product).length>1?null:globalThis.KPSMenuVariants?.starting(product);if(startingVariant?.compare_at_halalas>product.price_halalas)bottom.append(node('del','muted',money(startingVariant.compare_at_halalas)));bottom.append(node('span','money',(product.brand_id==='enbishan'&&(mahashiFamily(product).length>1||groups(product).find(g=>g.code==='SIZE')?.values?.length>1)?entryText('يبدأ من ','From '):'')+money(menuStartingPrice(product))));
+      }
       const add = node('button', 'product-add-button', '+');
       const eligibility = eligibleForProduct(product);
       const addLabel = t('add_0_to_basket', {'0': () => sourceText(product)});
@@ -2240,6 +2279,32 @@
     container.replaceChildren();
     container.setAttribute('aria-live','off');
     if(!banner&&requestedBrandId==='enbishan'){
+      const kunafa=state.products.find(p=>p.brand_id==='enbishan'&&p.id==='enbishan-kunafa-milk-21');
+      if(kunafa&&safeImage(kunafa.image_url)){
+        container.className='campaign-banner';
+        const photo=node('button','signature-banner-image');
+        const img=node('img');
+        img.alt='';
+        img.fetchPriority='high';
+        img.src=safeImage(kunafa.image_url);
+        photo.append(img);
+        const title=sourceText(kunafa);
+        photo.setAttribute('aria-label',entryText('عرض ','View ')+title);
+        const copy=node('div');
+        copy.append(node('h2','',title),node('p','',sourceText(kunafa,'description')));
+        const before=globalThis.KPSMenuVariants?.starting(kunafa)?.compare_at_halalas;
+        copy.append(node('strong','money',money(kunafa.price_halalas)));
+        if(before>kunafa.price_halalas)copy.append(document.createTextNode(' '),node('del','muted',money(before)));
+        const action=node('button','button secondary',eligibleForProduct(kunafa).ok?entryText('اطلب الآن','Order now'):entryText('التفاصيل','Details'));
+        for(const target of [photo,action]){
+          target.type='button';
+          target.addEventListener('click',()=>openProduct(kunafa));
+        }
+        const content=node('div','campaign-content');
+        content.append(copy,action);
+        container.append(photo,content);
+        return;
+      }
       const signature=state.products.find(p=>p.id==='enbishan-menu-7b0752b4daa269674e08576f');
       const image=safeImage(signature?.image_url);
       if(signature&&image){
