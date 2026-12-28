@@ -125,6 +125,8 @@ jobs:
           timeout 100 adb wait-for-device
           until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done
           adb shell getprop ro.build.version.release
+          for n in $(seq 1 20); do adb shell dumpsys connectivity | grep -q "VALIDATED" && break; sleep 2; done
+          sleep 8
           adb install check.apk
           adb shell am start -n local.enbishan.qa/.Check
           sleep 66
