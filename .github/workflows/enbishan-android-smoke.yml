@@ -32,7 +32,49 @@ jobs:
           trap 'tail -4 /tmp/emulator.log' EXIT
           mkdir -p /tmp/check/classes
           cp public/assets/enbishan-pin.js /tmp/check/
+          mkdir -p /tmp/check/assets
+          cp public/{customer.js,index.html} /tmp/check/assets
+          cp public/assets/enbishan-pin.js /tmp/check/assets/
           cd /tmp/check
+          cat >assets/flow.js <<'END'
+          const branch={id:'enb1',name:'Test',branch_no:1,city:'حفر الباطن',available:true,location_verified:true,direct_distance_meters:100,services:{delivery:{available:true}}};
+          let retry=0, parsed=false, nearest=false;
+          window.fetch=async (url,opts={})=>{
+            let data={};
+            const body=JSON.parse(opts.body||'{}');
+            if(url.startsWith('/api/catalog')){
+              if(!retry++)throw Error('test transient connection loss');
+              data={brand:{id:'enbishan',name:'Enbishan'},products:[]};
+            }
+            if(url.startsWith('/api/branches?')) data={branches:[branch],brand_services:{delivery:true}};
+            if(url==='/api/location/parse-map-url'){
+              parsed=body.url==='https://maps.google.com/?q=28.42,45.97';
+              data={location:{lat:28.42,lng:45.97}};
+            }
+            if(url==='/api/branches/nearest'){
+              nearest=body.brand_id==='enbishan'&&body.location.lat===28.42&&body.location.lng===45.97;
+              data={branches:[branch]};
+            }
+            return {ok:true,json:async()=>data};
+          };
+          Object.defineProperty(navigator,'geolocation',{value:undefined});
+          const el=id=>document.getElementById(id);
+          setTimeout(()=>{
+            el('enbishan-location-button').click();
+            el('locate-button').click();
+            if(el('manual-location').hidden)throw Error('manual location not visible');
+            el('map-url').value='الموقع https://maps.google.com/?q=28.42,%2045.97 عبر واتساب';
+            el('map-url').dispatchEvent(new Event('input',{bubbles:true}));
+          },2400);
+          setTimeout(()=>console.log('FLOW='+(parsed&&nearest&&retry>=2&&el('branch-select').value==='enb1')),6200);
+          END
+          python3 - <<'END'
+          import re
+          p='assets/index.html'
+          s=open(p).read().replace('<html lang="ar"', '<html data-storefront-brand="enbishan" lang="ar"')
+          s=re.sub(r'<script[^>]*>.*?</script>|<link [^>]+>', '', s,flags=re.S)
+          open(p,'w').write(s.replace('</body>', '<script src="flow.js"></script><script src="enbishan-pin.js"></script><script src="customer.js"></script></body>'))
+          END
           cat >AndroidManifest.xml <<'END'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.enbishan.qa">
           <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="31"/>
@@ -64,6 +106,7 @@ jobs:
               });
               web.evaluateJavascript(Pin.CODE+";window.enbishanPinLink('https://maps.google.com/?q=28.42,%2045.97')==='https://maps.google.com/?q=28.42,45.97'", result->android.util.Log.i("EnbQA","PIN="+result));
               web.loadUrl("https://order.enbishan.com/");
+              web.postDelayed(()->web.loadUrl("file:///android_asset/index.html"),49000);
             }
           }
           END
@@ -74,7 +117,7 @@ jobs:
           jar="$ANDROID_HOME/platforms/android-35/android.jar"
           javac -source 8 -target 8 -cp "$jar" -d classes *.java
           d8 --lib "$jar" --min-api 26 classes/local/enbishan/qa/*.class
-          aapt package -f -M AndroidManifest.xml -I "$jar" -F check.apk
+          aapt package -A assets -f -M AndroidManifest.xml -I "$jar" -F check.apk
           aapt add check.apk classes.dex
           keytool -genkeypair -alias qa -keystore ephemeral.jks -storepass android -keypass android -dname CN=AndroidDebug -keyalg RSA -validity 1
           apksigner sign --ks ephemeral.jks --ks-pass pass:android check.apk
@@ -84,7 +127,8 @@ jobs:
           adb shell getprop ro.build.version.release
           adb install check.apk
           adb shell am start -n local.enbishan.qa/.Check
-          sleep 55
+          sleep 66
           adb logcat -d -s EnbQA:I | tee result
           grep -q PIN=true result
           grep -q OPEN=true result
+          grep -q FLOW=true result
