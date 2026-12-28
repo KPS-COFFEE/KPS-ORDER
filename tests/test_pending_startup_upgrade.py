@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = json.loads((Path(__file__).with_name('fixtures') / 'startup-baseline-4e4d781.json').read_text())
 IDENTITY = 'baseline-source-identity.json'
 PENDING = frozenset({
+    '20261228_enbishan_zaatar.sql',
     '20261228_enbishan_kunafa.sql',
     '20261224_delivery_close_mail.sql',
     '20261219_accounting_terminal_evidence.sql',
