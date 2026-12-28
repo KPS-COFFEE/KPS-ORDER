@@ -1510,10 +1510,10 @@
     if(/نودلز/.test(name))return 'النودلز';
     return product.category||'';
   }
-  const enbishanSections=['ورق العنب والملفوف','المحاشي','المقليات','عنبيشن','البوكسات','المسخن','الفتة والموهيتو','النودلز','المخبوزات','المشروبات'];
+  const enbishanSections=['✨ جديدنا','ورق العنب والملفوف','المحاشي','المقليات','عنبيشن','البوكسات','المسخن','الفتة والموهيتو','النودلز','المخبوزات','المشروبات'];
   function menuSectionLabel(section) {
     if(requestedBrandId==='kps'&&section==='❄️ المشروبات الشتوية')return language==='en'?'❄️ Winter Drinks':'❄️ المشروبات الشتوية';
-    const english={'عنبيشن':'Enbishan','ورق العنب والملفوف':'Grape leaves & cabbage','البوكسات':'Boxes','المحاشي':'Stuffed vegetables','المقليات':'Fried bites','النودلز':'Noodles','المسخن':'Musakhan','الفتة والموهيتو':'Fattah & Mojito','المخبوزات':'Bakery','المشروبات':'Drinks'};
+    const english={'✨ جديدنا':'New arrivals','عنبيشن':'Enbishan','ورق العنب والملفوف':'Grape leaves & cabbage','البوكسات':'Boxes','المحاشي':'Stuffed vegetables','المقليات':'Fried bites','النودلز':'Noodles','المسخن':'Musakhan','الفتة والموهيتو':'Fattah & Mojito','المخبوزات':'Bakery','المشروبات':'Drinks'};
     return requestedBrandId==='enbishan'?entryText(section,english[section]||section):sourceText(state.products.find(p=>p.category===section),'category');
   }
   function menuRank(product, overview=false) {
@@ -1538,6 +1538,7 @@
   function menuDescription(product,selectedSize=null) {
     if(product.brand_id!=='enbishan')return sourceText(product,'description')||'';
     const sizes=groups(product).find(g=>g.code==='SIZE')?.values||[];
+    if(product.id==='enbishan-kunafa-milk-21')return sourceText(product,'description');
     const pictured=menuCover(product).label;
     const size=selectedSize||sizes.find(v=>sourceText(v)===pictured)||sizes[0];
     const contents=menuSizeContents(product,size);
@@ -1619,7 +1620,7 @@
   function appendEnbishanCoverPrice(bottom,offer){
     const summary=node('div','enbishan-cover-price');
     if(offer.before)summary.append(node('del','muted',money(offer.before)),document.createTextNode(' '));
-    summary.append(node('span','money',money(offer.price)));
+    summary.append(node('strong','money',money(offer.price)));
     summary.append(node('div','small muted',entryText('أحجام أخرى تبدأ من ','Other sizes from ')+money(offer.other)));
     bottom.append(summary);
   }
@@ -2276,6 +2277,32 @@
     container.replaceChildren();
     container.setAttribute('aria-live','off');
     if(!banner&&requestedBrandId==='enbishan'){
+      const kunafa=state.products.find(p=>p.brand_id==='enbishan'&&p.id==='enbishan-kunafa-milk-21');
+      if(kunafa&&safeImage(kunafa.image_url)){
+        container.className='campaign-banner';
+        const photo=node('button','signature-banner-image');
+        const img=node('img');
+        img.alt='';
+        img.fetchPriority='high';
+        img.src=safeImage(kunafa.image_url);
+        photo.append(img);
+        const title=sourceText(kunafa);
+        photo.setAttribute('aria-label',entryText('عرض ','View ')+title);
+        const copy=node('div');
+        copy.append(node('h2','',title),node('p','',sourceText(kunafa,'description')));
+        const before=globalThis.KPSMenuVariants?.starting(kunafa)?.compare_at_halalas;
+        copy.append(node('strong','money',money(kunafa.price_halalas)));
+        if(before>kunafa.price_halalas)copy.append(document.createTextNode(' '),node('del','muted',money(before)));
+        const action=node('button','button secondary',eligibleForProduct(kunafa).ok?entryText('اطلب الآن','Order now'):entryText('التفاصيل','Details'));
+        for(const target of [photo,action]){
+          target.type='button';
+          target.addEventListener('click',()=>openProduct(kunafa));
+        }
+        const content=node('div','campaign-content');
+        content.append(copy,action);
+        container.append(photo,content);
+        return;
+      }
       const signature=state.products.find(p=>p.id==='enbishan-menu-7b0752b4daa269674e08576f');
       const image=safeImage(signature?.image_url);
       if(signature&&image){
