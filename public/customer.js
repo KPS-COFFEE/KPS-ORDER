@@ -786,6 +786,7 @@
     $('mobile-basket').setAttribute('aria-controls','enbishan-basket-dialog');
     $('header-cart').setAttribute('aria-haspopup','dialog');
     $('header-cart').setAttribute('aria-controls','enbishan-basket-dialog');
+    $('neighborhood').addEventListener('input',renderEnbishanJourney);
     const location=dialog('enbishan-location-dialog','enbishan-location-title','choose_or_change_branch');location.body.append(servicePanel);
     const form=servicePanel.querySelector('.service-form');
     form.before(servicePanel.querySelector('.branch-location-tools'),$('nearest-panel'));
@@ -831,7 +832,8 @@
     const delivery=state.service==='delivery';
     const prompt=delivery?entryText('حدّد موقع التوصيل','Set delivery location'):t('choose_or_change_branch');
     const selected=branch()&&(!delivery||state.location&&state.nearest.branches.some(b=>b.id===state.branchId));
-    const summary=selected?serviceName(state.service)+' · '+sourceText(branch()):prompt;
+    const district=delivery&&state.location?$('neighborhood').value.trim():'';
+    const summary=selected?[serviceName(state.service),district,sourceText(branch())].filter(Boolean).join(' · '):prompt;
     text('enbishan-location-button',summary);
     text('enbishan-checkout-location',summary);
     text('enbishan-location-title',delivery?entryText('موقع التوصيل','Delivery location'):t('choose_or_change_branch'));
