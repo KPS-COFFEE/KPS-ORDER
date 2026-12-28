@@ -7,7 +7,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -63,9 +63,10 @@ jobs:
           apksigner sign --ks ephemeral.jks --ks-pass pass:android check.apk
           timeout 300 adb wait-for-device
           until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done
+          adb shell getprop ro.build.version.release
           adb install check.apk
           adb shell am start -n local.enbishan.qa/.Check
-          sleep 50
+          sleep 60
           adb logcat -d -s EnbQA:I | tee result
           grep -q PIN=true result
           grep -q OPEN=true result
