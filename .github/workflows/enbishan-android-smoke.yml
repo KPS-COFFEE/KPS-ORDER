@@ -18,7 +18,11 @@ jobs:
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1):$PATH"
           image="system-images;android-31;google_apis;x86_64"
           sdkmanager "$image" "platforms;android-35" "emulator" > /tmp/sdk.log
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n smoke -k "$image"
+          find "$HOME/.android" "$ANDROID_AVD_HOME" -name smoke.ini -print || true
+          avdmanager list avd
           sudo setfacl -m u:"$(id -un)":rw /dev/kvm
           df -h /tmp
           adb start-server
