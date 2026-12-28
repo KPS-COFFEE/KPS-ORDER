@@ -2,8 +2,6 @@ name: Enbishan Android WebView smoke
 on:
   pull_request:
     branches: [fix/enbishan-location-20261229]
-  push:
-    branches: [qa/enbishan-android-20261229]
 permissions:
   contents: read
 jobs:
@@ -22,7 +20,12 @@ jobs:
           sdkmanager "$image" "platforms;android-35" "emulator" > /tmp/sdk.log
           echo no | avdmanager create avd -n smoke -k "$image"
           sudo setfacl -m u:"$(id -un)":rw /dev/kvm
-          emulator -avd smoke -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot >/tmp/emulator.log 2>&1 &
+          df -h /tmp
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          "$ANDROID_HOME/emulator/emulator" -avd smoke -memory 2048 -cores 2 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -no-metrics -camera-back none -camera-front none > /tmp/emulator.log 2>&1 &
+          emupid=$!
+          trap 'tail -60 /tmp/emulator.log' EXIT
           mkdir -p /tmp/check/classes
           cp public/assets/enbishan-pin.js /tmp/check/
           cd /tmp/check
@@ -63,12 +66,13 @@ jobs:
           aapt add check.apk classes.dex
           keytool -genkeypair -alias qa -keystore ephemeral.jks -storepass android -keypass android -dname CN=AndroidDebug -keyalg RSA -validity 1
           apksigner sign --ks ephemeral.jks --ks-pass pass:android check.apk
-          timeout 300 adb wait-for-device
+          kill -0 "$emupid"
+          timeout 100 adb wait-for-device
           until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done
           adb shell getprop ro.build.version.release
           adb install check.apk
           adb shell am start -n local.enbishan.qa/.Check
-          sleep 60
+          sleep 35
           adb logcat -d -s EnbQA:I | tee result
           grep -q PIN=true result
           grep -q OPEN=true result
