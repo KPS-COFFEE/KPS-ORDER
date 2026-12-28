@@ -69,7 +69,7 @@
       ${input(tr('اسم العميل — قابل للتعديل','Customer name — editable'),'name','text','value="عميل" maxlength="100"')}${input(tr('رقم جوال العميل','Customer phone'),'phone','tel','required dir="ltr" maxlength="30"')}
       <section class="notice full" id="staff-customer-lookup" aria-live="polite">${esc(tr('أدخل الجوال كاملًا للبحث ضمن الفروع المصرح بها. لا يثبت البحث ملكية الرقم.','Enter the full mobile to search permitted branches. Lookup does not verify number ownership.'))}</section>
       ${input(tr('الحي','Neighborhood'),'neighborhood','text','required maxlength="120"')}${input(tr('العنوان ووصف المدخل','Address and entrance'),'address','text','required maxlength="500"')}
-      <label class="full">${esc(tr('رابط دبوس جوجل ماب — أو أدخل الإحداثيات أدناه','Google Maps pin link — or enter coordinates below'))}<input name="map_url" type="url" dir="ltr" maxlength="2000"></label>
+      <label class="full">${esc(tr('رابط دبوس جوجل ماب — أو أدخل الإحداثيات أدناه','Google Maps pin link — or enter coordinates below'))}<input name="map_url" ${user.brand_id==='enbishan'?'type="text" inputmode="url"':'type="url"'} dir="ltr" maxlength="2000"></label>
       ${input(tr('خط العرض','Latitude'),'lat','number','step="any" min="-90" max="90" dir="ltr"')}${input(tr('خط الطول','Longitude'),'lng','number','step="any" min="-180" max="180" dir="ltr"')}
       <fieldset class="full"><legend>${esc(tr('الأصناف','Items'))}</legend><p>${esc(tr('اضغط الصورة لإضافة حبة. أكمل النكهة أو اللون أو المقاس المطلوب أولًا.','Tap the photo to add one. Choose any required flavor, color or size first.'))}</p><div id="staff-menu-categories" class="staff-menu-categories" aria-label="${esc(tr('أقسام المنيو','Menu categories'))}"${groupedMenu?'':' hidden'}></div><div id="staff-menu" class="staff-menu-grid${groupedMenu?' staff-menu-kps-grid':''}"></div><div class="form-columns"><label${groupedMenu?' hidden':''}>${esc(tr('الصنف','Item'))}<select id="staff-product"></select></label>${input(tr('الكمية بنفس الخيارات','Quantity with these options'),'item_quantity','number','value="1" min="1" max="50" step="1"')}</div><p id="staff-selected-product" class="full staff-selected-product" aria-live="polite"></p><div id="staff-options" class="form-columns" tabindex="-1"></div>
       ${input(tr('ملاحظة الصنف','Item note'),'item_note','text','maxlength="300"')}<button type="button" id="staff-add" class="quiet">${esc(tr('إضافة للطلب','Add to order'))}</button><div id="staff-cart" aria-live="polite"></div></fieldset>
@@ -78,7 +78,7 @@
       if(!cart.length)throw new Error(tr('أضف صنفًا واحدًا على الأقل.','Add at least one item.'));
       let location;
       if(fd.get('map_url').trim()){
-        try{location=(await mutation('/api/location/parse-map-url',{url:fd.get('map_url').trim()})).location;}
+        try{location=(await mutation('/api/location/parse-map-url',{url:user.brand_id==='enbishan'&&window.enbishanPinLink?window.enbishanPinLink(fd.get('map_url')):fd.get('map_url').trim()})).location;}
         catch(error){
           const lat=Number(fd.get('lat')),lng=Number(fd.get('lng'));
           if(!fd.get('lat').trim()||!fd.get('lng').trim()||!Number.isFinite(lat)||!Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180)throw error;

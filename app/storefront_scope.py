@@ -169,7 +169,8 @@ def customer_html(source, request):
         source = re.sub(r'<!-- KPS_CONTACT_START -->.*?<!-- KPS_CONTACT_END -->', brand_fragment, source, flags=re.S)
         if brand == 'enbishan':
             # Invalidate old customer bundles only on the Enbishan storefront.
-            source = re.sub(r'(/customer\.js)\?v=[^"]+', r'\1?v=enbishan-dual-offer-1', source)
+            source = re.sub(r'(/customer\.js)\?v=[^"]+', r'\1?v=enbishan-dual-offer-1-location2', source)
+            source = source.replace('<script defer src="/customer.js?', '<script defer src="/assets/enbishan-pin.js?v=1"></script><script defer src="/customer.js?')
             source = source.replace('<html lang="ar" dir="rtl">', '<html lang="ar" dir="rtl" data-storefront-brand="enbishan">')
             source = source.replace('</head>', '<link rel="stylesheet" href="/assets/enbishan.css?v=dual-offer-1"></head>')
         return source
