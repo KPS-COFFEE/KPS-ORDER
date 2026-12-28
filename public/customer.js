@@ -2169,6 +2169,7 @@
   async function loadBranchCatalog() {
     const selected=state.branchId,selectedService=state.service,revision=++state.branchCatalogRevision;
     state.branchCatalogId=null;state.branchCatalogPending=true;
+    if(requestedBrandId==='enbishan'&&state.banners[0]?.arrivalProduct)renderBanner();
     renderProducts();refreshProductDialog();
     const params=new URLSearchParams({brand_id:state.brand.id||'kps',service:selectedService});
     if(selected)params.set('branch_id',selected);
@@ -2177,6 +2178,7 @@
       if(state.branchId!==selected||state.service!==selectedService||state.branchCatalogRevision!==revision)return;
       state.products=result.products||[];state.legacyItemMappings=result.legacy_item_mappings||{};state.sourceVerified=result.source_verified===true;
       state.branchCatalogId=selected;state.branchCatalogPending=false;
+      if(requestedBrandId==='enbishan'&&state.banners[0]?.arrivalProduct){renderBanner();startBannerRotation();}
       renderProducts();refreshProductDialog();renderCart();queueQuote();
     }
     catch(error){if(state.branchId===selected&&state.service===selectedService&&state.branchCatalogRevision===revision){
@@ -2271,40 +2273,52 @@
       }
     }
   }
+  function renderEnbishanOffer(container,product){
+    const live=!state.branchCatalogPending && eligibleForProduct(product).ok && product.available!==false;
+    container.className='en-offer-host';
+    const ad=node('button','en-offer');
+    ad.type='button';
+    const photo=node('img');
+    photo.alt='';
+    photo.fetchPriority='high';
+    photo.src=safeImage(product.image_url);
+    const title=sourceText(product);
+    const copy=node('span','en-offer-copy');
+    const prices=node('span','en-offer-prices');
+    const amount=value=>value%100?money(value):number.format(value/100)+entryText(' ر.س',' SAR');
+    prices.append(node('strong','',amount(product.price_halalas)));
+    const before=globalThis.KPSMenuVariants?.starting(product)?.compare_at_halalas;
+    if(before>product.price_halalas)prices.append(node('del','',amount(before)));
+    const label=live?entryText('اطلب الآن','Order now'):entryText('التفاصيل','Details');
+    copy.append(node('span','en-offer-tag',entryText('جديدنا','New')),
+      node('span','en-offer-name',title),
+      node('span','en-offer-note',sourceText(product,'description')),prices,
+      node('span','en-offer-action'+(live?' is-live':''),label));
+    ad.setAttribute('aria-label',label+' · '+title+' · '+money(product.price_halalas));
+    ad.append(photo,copy);
+    ad.addEventListener('click',()=>openProduct(product));
+    container.append(ad);
+  }
   function renderBanner() {
+    // Default Enbishan offers share the standard rotation timer and controls.
+    if(requestedBrandId==='enbishan'&&(!state.banners.length||state.banners[0].arrivalProduct)){
+      state.banners=['enbishan-kunafa-milk-21','enbishan-zaatar-crisps']
+        .map(id=>state.products.find(p=>p.brand_id==='enbishan'&&p.id===id&&safeImage(p.image_url)))
+        .filter(Boolean).map(arrivalProduct=>({arrivalProduct,rotation_ms:6500}));
+      if(state.bannerIndex>=state.banners.length)state.bannerIndex=0;
+    }
     const banner=state.banners[state.bannerIndex];
     const container=$('banner-content'),controls=$('banner-controls');
     controls.replaceChildren();
     controls.hidden=state.banners.length<2;
     container.replaceChildren();
     container.setAttribute('aria-live','off');
+    if(requestedBrandId==='enbishan'&&banner?.arrivalProduct){
+      renderEnbishanOffer(container,banner.arrivalProduct);
+      renderBannerDots(controls);
+      return;
+    }
     if(!banner&&requestedBrandId==='enbishan'){
-      const kunafa=state.products.find(p=>p.brand_id==='enbishan'&&p.id==='enbishan-kunafa-milk-21');
-      if(kunafa&&safeImage(kunafa.image_url)){
-        container.className='campaign-banner';
-        const photo=node('button','signature-banner-image');
-        const img=node('img');
-        img.alt='';
-        img.fetchPriority='high';
-        img.src=safeImage(kunafa.image_url);
-        photo.append(img);
-        const title=sourceText(kunafa);
-        photo.setAttribute('aria-label',entryText('عرض ','View ')+title);
-        const copy=node('div');
-        copy.append(node('h2','',title),node('p','',sourceText(kunafa,'description')));
-        const before=globalThis.KPSMenuVariants?.starting(kunafa)?.compare_at_halalas;
-        copy.append(node('strong','money',money(kunafa.price_halalas)));
-        if(before>kunafa.price_halalas)copy.append(document.createTextNode(' '),node('del','muted',money(before)));
-        const action=node('button','button secondary',eligibleForProduct(kunafa).ok?entryText('اطلب الآن','Order now'):entryText('التفاصيل','Details'));
-        for(const target of [photo,action]){
-          target.type='button';
-          target.addEventListener('click',()=>openProduct(kunafa));
-        }
-        const content=node('div','campaign-content');
-        content.append(copy,action);
-        container.append(photo,content);
-        return;
-      }
       const signature=state.products.find(p=>p.id==='enbishan-menu-7b0752b4daa269674e08576f');
       const image=safeImage(signature?.image_url);
       if(signature&&image){
@@ -2398,6 +2412,9 @@
       if(target.kind!=='link'||campaignLink)content.append(action);
     }
     container.append(content);
+    renderBannerDots(controls);
+  }
+  function renderBannerDots(controls){
     if(state.banners.length>1)for(let index=0;index<state.banners.length;index++){
       const button=node('button','banner-dot',number.format(index+1));
       button.type='button';
