@@ -1,5 +1,7 @@
 name: Enbishan Android WebView smoke
 on:
+  pull_request:
+    branches: [fix/enbishan-location-20261229]
   push:
     branches: [qa/enbishan-android-20261229]
 permissions:
