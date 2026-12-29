@@ -205,10 +205,11 @@
   // A narrow order read is sufficient: Ahmed's context and the cashier do not
   // need the broad operational_alerts permission. No read acknowledges work.
   function morningOrderAlert(o,branchIds,manager,brand='kps'){
+    if(brand==='enbishan'&&!manager&&!o.snapshot?.enbishan_morning_auto)return null;
     if(o.brand_id!==brand||!branchIds.includes(o.branch_id)||o.service!=='delivery'||o.snapshot?.delivery_period!=='morning'||o.simulated||o.morning_trial_id||o.snapshot?.morning_trial_id)return null;
     if(o.completed_at||['completed','cancelled','rejected','handed_over'].includes(o.preparation_status)||['delivered','cancelled'].includes(o.delivery_status))return null;
-    if(['new','pending'].includes(o.preparation_status))return {key:'accept',label:o.brand_id==='enbishan'?tr('بانتظار قبول مدير التوصيل','Awaiting delivery manager acceptance'):tr('بانتظار قبول الفرع','Awaiting branch acceptance')};
-    if(manager&&['accepted','preparing','ready'].includes(o.preparation_status)&&o.delivery_status==='pending')return {key:'assign',label:o.brand_id==='enbishan'?tr('يلزم إسناد سائق','Driver assignment needed'):tr('يلزم إسناد سائق — الإسناد التلقائي لم يكتمل','Driver assignment needed — automatic assignment is pending')};
+    if(['new','pending'].includes(o.preparation_status))return {key:'accept',label:o.brand_id==='enbishan'&&!o.snapshot?.enbishan_morning_auto?tr('بانتظار قبول مدير التوصيل','Awaiting delivery manager acceptance'):tr('بانتظار قبول الفرع','Awaiting branch acceptance')};
+    if(manager&&['accepted','preparing','ready'].includes(o.preparation_status)&&o.delivery_status==='pending')return {key:'assign',label:o.brand_id==='enbishan'&&!o.snapshot?.enbishan_morning_auto?tr('يلزم إسناد سائق','Driver assignment needed'):tr('يلزم إسناد سائق — الإسناد التلقائي لم يكتمل','Driver assignment needed — automatic assignment is pending')};
     if(manager&&o.morning_task_status==='problem')return {key:'problem',label:tr('بلاغ السائق يحتاج تدخل المدير','Driver problem needs manager intervention')};
     if(o.morning_driver_accepted===true&&o.preparation_status==='accepted')return {key:'prepare',label:tr('قبل السائق — ابدأ تحضير الطلب','Driver accepted — start preparation')};
     if(o.morning_driver_accepted===true&&o.preparation_status==='preparing')return {key:'ready',label:tr('بانتظار إتمام تجهيز الطلب','Awaiting preparation completion')};
@@ -221,7 +222,7 @@
     try{
       await loadBranches();
       const brand=state.user.brand_id;
-      const branchIds=state.branches.filter(b=>b.brand_id===brand&&(brand==='kps'&&Number(b.branch_no)===2||manager&&brand==='enbishan'&&Number(b.branch_no)===1)&&String(b.city||'').replace(/\s/g,'')==='حفرالباطن'&&state.user.branch_ids.includes(b.id)).map(b=>b.id);
+      const branchIds=state.branches.filter(b=>b.brand_id===brand&&(brand==='kps'&&Number(b.branch_no)===2||brand==='enbishan'&&Number(b.branch_no)===1)&&String(b.city||'').replace(/\s/g,'')==='حفرالباطن'&&state.user.branch_ids.includes(b.id)).map(b=>b.id);
       const pending=[];
       for(const branchId of branchIds){
         let offset=0;
@@ -525,7 +526,7 @@
     label.textContent=tr('البراند الحالي: ','Current brand: ');
     const select=document.createElement('select');select.setAttribute('aria-label',tr('اختيار البراند','Choose brand'));
     for(const b of brands){const option=document.createElement('option');option.value=b.id;option.textContent=b.name;option.selected=b.id===state.user.brand_id;select.append(option);}
-    select.addEventListener('change',()=>{if(state.busy.size||state.closureDirty||$('#modal').open){select.value=state.user.brand_id;setStatus(tr('أكمل العملية المفتوحة قبل تغيير البراند.','Finish the open action before switching brands.'),true);return;}location.assign('/ops?operations_brand='+encodeURIComponent(select.value));});
+    select.addEventListener('change',()=>{if(state.busy.size||state.closureDirty||$('#modal').open){select.value=state.user.brand_id;setStatus(tr('أكمل العملية المفتوحة قبل تغيير البراند.','Finish the open action before switching brands.'),true);return;}location.assign('/ops?operations_brand='+encodeURIComponent(select.value)+(morningMode?'&delivery_period=morning':''));});
     label.append(select);$('#scope-note').after(label);
     if(['owner','delivery_manager'].includes(state.user.role)){
       const dedicate=document.createElement('button');dedicate.type='button';dedicate.textContent=tr('تخصيص السائقين','Driver dedication');dedicate.addEventListener('click',driverBrandDedication);label.append(dedicate);
@@ -643,6 +644,14 @@
       const handlers={productSales,driverFuel,employeeActivity,driverStatements:accounting,catalog:staffCatalog,ownerDashboard,interventionInbox,employeeTickets,recovery,tracking,timing,fleet,accounting,support,printers,dashboard,orders,customers,tasks,shifts,custody,chat,reports,drivers,admin,maintenance,restricted};
       if(load.page==='support')await handlers[load.page](undefined,load);else await handlers[load.page](load);assertPageLoad(load);
       if(load.page==='dashboard'&&state.showOperationsReport&&['owner','delivery_manager'].includes(state.user.role)){const back=document.createElement('button');back.type='button';back.className='quiet';back.dataset.action='delivery-workspace';back.textContent=tr('العودة لمركز التوصيل','Back to delivery control');$('#content').prepend(back);}
+      if(!silent&&load.page==='orders'&&state.user.brand_id==='enbishan'&&state.user.role==='delivery_manager'&&state.user.delivery_context?.shift_id&&can('orders_create_customer')){
+        const url=new URL(location.href);
+        if(url.searchParams.get('whatsapp')==='1'){
+          url.searchParams.delete('whatsapp');
+          history.replaceState(history.state,'',url);
+          await customerOrder();
+        }
+      }
       if(view)restorePageView(view);
       setStatus(tr('البيانات محدثة','Data refreshed'));
       return true;
@@ -1217,9 +1226,10 @@
     const refundHold = onlineBranch && (o.online_refund_pending || o.online_refunded_halalas > 0);
     const paymentWait = onlineBranch && !refundHold && o.preparation_status === 'accepted' && !o.online_payment_verified;
     // Morning Branch 2 acceptance queues printing on the server; paper output remains separate.
-    const morningPreparer = state.user.role==='branch_manager' && o.brand_id==='kps' && Number(state.branches.find(branch=>branch.id===o.branch_id)?.branch_no)===2 && o.snapshot?.delivery_period==='morning' && o.service==='delivery';
+    const enbishanAuto=o.brand_id==='enbishan'&&o.snapshot?.enbishan_morning_auto===true;
+    const morningPreparer = state.user.role==='branch_manager' && (enbishanAuto || o.brand_id==='kps' && Number(state.branches.find(branch=>branch.id===o.branch_id)?.branch_no)===2) && o.snapshot?.delivery_period==='morning' && o.service==='delivery';
     const morningManager=Boolean(state.user.delivery_context)&&state.user.role==='delivery_manager'&&o.snapshot?.delivery_period==='morning';
-    const morningPreparation=morningPreparer||morningManager&&o.brand_id==='kps';
+    const morningPreparation=morningPreparer||morningManager&&(o.brand_id==='kps'||enbishanAuto);
     const prep = o.preparation_status || o.prep_status || o.status; const service = o.service || o.service_type; const id = o.id; const temporaryDelivery = service==='delivery' && o.snapshot?.delivery_workflow==='manager_dispatch'; const canPrep = !temporaryDelivery && (isAdmin() || ['branch_manager'].includes(state.user.role)||morningManager&&prep!=='new'&&can('orders_prepare')); let actions = '';
     if(service==='delivery'&&['owner','delivery_manager'].includes(state.user.role)&&can('orders_view')&&can('delivery_assign'))actions+=`<button class="quiet small" data-action="preparation-route" data-id="${esc(id)}" data-brand="${esc(o.brand_id)}">${esc(tr('فرع التحضير','Preparation branch'))}</button>`;
     const duplicateState=o.duplicate_review||o.snapshot?.duplicate_review;
@@ -1287,6 +1297,11 @@
     await window.KPSPriorDeliveries.open({api:priorApi,mutation:(p,b={},button)=>mutation(p,b,button,{brand:'enbishan'}),tr,esc,money,modal,closeModal,user,branches:state.branches.filter(b=>b.brand_id==='enbishan'),onCreated:async()=>{await loadPage();setStatus(tr('حُفظ الطلب السابق مسلّمًا ومحصّلًا؛ استلام النقد لدى المدير والمحاسبة مستقل.','Prior delivery and customer collection recorded; manager and accounting cash receipt remain separate.'));}});
   }
   function customerOrderButtons(complimentary=false){
+    if(!complimentary&&state.user.delivery_context&&state.user.role==='delivery_manager'){
+      const whatsapp=tr('طلب واتساب · عنبيشن ١','WhatsApp order · Enbishan 1');
+      if(state.user.brand_id==='enbishan')return `<button data-action="customer-order">${esc(whatsapp)}</button>`;
+      if(state.user.operations_brands?.some(b=>b.id==='enbishan'))return `<button data-action="customer-order">${esc(tr('طلب واتساب','WhatsApp order'))}</button> <a class="button quiet" href="/ops?operations_brand=enbishan&delivery_period=morning&whatsapp=1" target="_blank" rel="noopener">${esc(whatsapp)}</a>`;
+    }
     const prior=!complimentary&&['owner','delivery_manager'].includes(state.user.role)&&!state.user.delivery_context&&(state.user.brand_id==='enbishan'||state.user.central_operations?.brands.some(b=>b.id==='enbishan'))?`<button class="quiet" data-action="prior-deliveries">${esc(tr('تسجيل طلب سابق — عنبيشن','Record prior delivery — Enbishan'))}</button>`:'';
     if(!state.user?.central_operations)return `<button data-action="${complimentary&&can('complimentary_approve')?'complimentary-authorize':'customer-order'}" data-complimentary="${complimentary?'1':'0'}">${esc(state.user.brand_id==='enbishan'?tr('عميل عنبيشن','Enbishan customer'):state.user.delivery_context?tr('طلب واتساب','WhatsApp order'):state.page==='orders'?tr('طلب نيابة عن العميل','Order for a customer'):tr('طلب جديد','New order'))}</button>`+prior;
     return state.user.central_operations.brands.filter(b=>b.branch_ids.length).map(b=>`<button data-action="${complimentary&&can('complimentary_approve')?'complimentary-authorize':'customer-order'}" data-brand="${esc(b.id)}" data-complimentary="${complimentary?'1':'0'}">${esc(b.id==='kps'?tr('عميل كبز','KPS customer'):b.id==='enbishan'?tr('عميل عنبيشن','Enbishan customer'):b.name)}</button>`).join('')+prior;
@@ -1754,7 +1769,7 @@
     await loadBranches();const d=await api('/api/shifts'+(['owner','admin'].includes(state.user.role)?'?'+ownerShiftQuery():''));state.shifts=d.shifts||[];let handovers='';
     if(state.user.delivery_context){
       const current=ownManagerShift(state.shifts);state.managerCurrent=current;
-      heading(state.user.brand_id==='enbishan'?tr('مناوبة عنبيشن — فرع 1','Enbishan morning — Branch 1'):tr('مناوبة الصباح — فرع 2','Morning duty — Branch 2'),tr('الطلبات والسائقون والتقفيلات ضمن هذه المناوبة.','Orders, drivers and closures belong to this duty.'),`<button data-action="open-shift">${esc(tr('فتح شفت سائق','Open driver shift'))}</button>`);
+      heading(state.user.brand_id==='enbishan'?tr('مناوبة عنبيشن — فرع 1','Enbishan morning — Branch 1'):tr('مناوبة الصباح — فرع 2','Morning duty — Branch 2'),tr('الطلبات والسائقون والتقفيلات ضمن هذه المناوبة.','Orders, drivers and closures belong to this duty.'),`${current&&state.user.brand_id==='enbishan'&&can('orders_create_customer')?customerOrderButtons():''}<button data-action="open-shift">${esc(tr('فتح شفت سائق','Open driver shift'))}</button>`);
       $('#content').innerHTML=`<div class="stack">${financialCasesButton()}${driverSupportButton()}${managerWorkPanel(current)}<div class="shift-grid">${state.shifts.map(shiftCard).join('')}</div></div>`;return;
     }
     if(state.user.role==='delivery_manager'){

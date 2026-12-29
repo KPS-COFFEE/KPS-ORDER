@@ -171,7 +171,9 @@ def save_policy(body: PolicyChange, user=Depends(auth.require_roles('owner')),
     if user['brand_id'] not in {'kps', 'enbishan'}:
         raise db.error(403,'MORNING_BRAND_SCOPE','التشغيل الصباحي غير معتمد لهذا البراند.')
     staff_roles = [('manager_user_ids','delivery_manager')]
-    if user['brand_id'] == 'kps':
+    if user['brand_id'] == 'enbishan' and len(body.policy.preparer_user_ids)>1:
+        raise db.error(422,'MORNING_PREPARER_LIMIT','اختر محضّرًا واحدًا لعنبيشن ١.')
+    if user['brand_id'] == 'kps' or body.policy.preparer_user_ids:
         staff_roles.insert(0, ('preparer_user_ids','branch_manager'))
     if body.policy.enabled and (not body.policy.execution_branch_ids
             or any(not getattr(body.policy, field) for field, _ in staff_roles)):
@@ -216,8 +218,6 @@ def save_policy(body: PolicyChange, user=Depends(auth.require_roles('owner')),
                         covered.update(employee['branch_ids'])
                     if not set(candidate['execution_branch_ids'])<=covered:
                         raise db.error(422,'MORNING_BRANCH_UNSTAFFED','اختر موظفي صباح مخولين على كل فرع تنفيذ.')
-            if user['brand_id'] == 'enbishan':
-                candidate['preparer_user_ids'] = []
             saved=candidate|{'version':previous['version']+1}
             c.execute('UPDATE brands SET settings=%s WHERE id=%s',(db.json(row['settings']|{'morning_delivery':saved}),user['brand_id']))
             db.audit(c,user['id'],'morning.policy.updated','brand',user['brand_id'],{'before':previous,'after':saved,'reason':body.reason.strip()})
@@ -237,6 +237,8 @@ def authorize_order(c, user, order, *, preparation=False):
         if accepted_order(c, user, order):
             return
     row=c.execute('SELECT settings FROM brands WHERE id=%s',(order['brand_id'],)).fetchone()
+    if preparation and order['brand_id']=='enbishan' and not order['snapshot'].get('enbishan_morning_auto'):
+        raise db.error(403,'MORNING_MANAGER_ONLY','هذا الطلب يتبع مسار مدير التوصيل.')
     field='preparer_user_ids' if preparation else 'manager_user_ids'
     expected='branch_manager' if preparation else 'delivery_manager'
     if user['role']!=expected or user['id'] not in policy((row or {}).get('settings'))[field]:

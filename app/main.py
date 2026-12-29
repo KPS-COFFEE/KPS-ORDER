@@ -56,7 +56,8 @@ async def lifespan(app):
             from . import email_delivery, report_notifications, order_support
             if os.getenv('APP_ENV')!='testing':
                 background_tasks.append(asyncio.create_task(order_support.poll_loop(), name='delivery-photo-cleanup'))
-                from . import morning_dispatch
+                from . import morning_dispatch, enbishan_dispatch
+                background_tasks.append(asyncio.create_task(enbishan_dispatch.poll_loop(), name='morning-enbishan1-dispatch'))
                 background_tasks.append(asyncio.create_task(morning_dispatch.poll_loop(), name='morning-branch2-dispatch'))
             if email_delivery.configuration()['configured'] and os.getenv('EMAIL_WORKER_ENABLED', 'true').lower() == 'true':
                 background_tasks.append(asyncio.create_task(email_delivery.poll_loop(), name='identity-email-outbox'))
