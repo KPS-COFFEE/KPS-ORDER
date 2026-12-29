@@ -304,6 +304,9 @@ def can_access_order(user: dict, order: dict, conn) -> bool:
     if role == 'customer':
         return order['customer_id'] in customer_ids(user)
     if role == 'branch_manager':
+        from .enbishan_preparer import dedicated
+        if dedicated(user) and (order['brand_id']!='enbishan' or not (order.get('snapshot') or {}).get('enbishan_morning_auto')):
+            return False
         return order['branch_id'] in user.get('branch_ids', [])
     if has_admin_read_grant(user, 'orders_view'):
         return order['branch_id'] in user.get('branch_ids', [])
@@ -329,7 +332,8 @@ def establish_session(conn, user: dict, response: Response, *, request: Request 
     from .storefront_scope import require_brand
     require_brand(user['brand_id'])
     from .sms_rollout import work_sms_required
-    if user['role'] != 'customer' and work_sms_required(user['brand_id'], conn=conn):
+    from .enbishan_preparer import mobile_identity
+    if user['role'] != 'customer' and (work_sms_required(user['brand_id'], conn=conn) or mobile_identity(user)):
         # Only the canonical successful employee SMS verifier supplies this
         # challenge. No HTTP request body can choose a proof or bypass policy.
         proof = conn.execute("SELECT 1 FROM otp_challenges WHERE id=%s AND id LIKE 'employee_otp_%%' AND source_user_id=%s AND brand_id=%s AND phone=normalized_identity_phone(%s) AND source_session_id IS NULL AND delivery_channel='sms' AND provider_name IN ('twilio_verify','tawked') AND verified_at>now()-interval '5 minutes' AND expires_at>now()", (employee_sms_challenge,user['id'],user['brand_id'],user.get('phone'))).fetchone() if employee_sms_challenge else None
@@ -1178,6 +1182,7 @@ class EmailVerifyBody(BaseModel):
 
 
 class StaffCodeRequestBody(BaseModel):
+    enbishan_preparer: StrictBool = False
     model_config=ConfigDict(extra='forbid')
     phone:str=Field(min_length=8,max_length=30)
     brand_id:str=Field(default_factory=default_brand,min_length=1,max_length=80)
@@ -1186,9 +1191,12 @@ class StaffCodeRequestBody(BaseModel):
 @router.post('/identity/staff/code/request')
 def request_staff_code(body:StaffCodeRequestBody,request:Request):
     from .sms_rollout import employee_sms_enabled
+    if body.enbishan_preparer:
+        from .employee_sms import EmployeeSMSRequest, request_sms
+        return request_sms(EmployeeSMSRequest(phone=body.phone,brand_id=body.brand_id),request,preparer=True)
     if employee_sms_enabled(brand=body.brand_id,phone=normalize_phone(body.phone),request=request):
         from .employee_sms import EmployeeSMSRequest, request_sms
-        return request_sms(EmployeeSMSRequest(**body.model_dump()),request)
+        return request_sms(EmployeeSMSRequest(**body.model_dump(exclude={'enbishan_preparer'})),request)
     check_origin(request)
     phone=normalize_phone(body.phone)
     ip=request.client.host if request.client else 'unknown'
@@ -1424,7 +1432,8 @@ def _assert_staff_phone_available(conn,brand,phone,exclude=None):
 
 
 def staff_sms_account_approved(row):
-    if not staff_email_retired(row.get('brand_id','kps')) or row.get('identity_kind') != 'staff_owner_approved' or row.get('invitation_status') not in {'active','paused'}:
+    from .enbishan_preparer import mobile_identity
+    if (not staff_email_retired(row.get('brand_id','kps')) and not mobile_identity(row)) or row.get('identity_kind') != 'staff_owner_approved' or row.get('invitation_status') not in {'active','paused'}:
         return False
     try:
         return bool(row.get('phone') and normalize_phone(row['phone']))
@@ -1557,7 +1566,17 @@ def create_staff_invitation(conn,body:StaffInvitationBody,actor,*,draft_only=Fal
     sms_approved=staff_email_retired(user['brand_id']) and not draft_only
     if sms_approved and body.role=='owner' and not body.full_owner_confirmed:
         raise db.error(422,'OWNER_FULL_ACCESS_CONFIRMATION','أكد منح صلاحيات المالك الكاملة قبل إنشاء الحساب.')
-    if not body.email and not staff_email_retired(user['brand_id']):
+    dedicated_preparer = False
+    if not sms_approved and not draft_only and not body.email and user['brand_id']=='enbishan' and body.role=='branch_manager':
+        from . import enbishan_preparer
+        if enbishan_preparer.branch_one(conn,body.branch_ids):
+            require_owner_sms_step_up(conn,user)
+            enbishan_preparer.work_provider(conn,user['brand_id'])
+            from .employee_permissions import eligible
+            denials=sorted(set(denials) | (eligible('branch_manager') - {'orders_view','orders_prepare'}))
+            dedicated_preparer=True
+            sms_approved=True
+    if not body.email and not sms_approved and not staff_email_retired(user['brand_id']):
         raise db.error(422,'STAFF_EMAIL_REQUIRED','أدخل البريد الإلكتروني.')
     email=email_delivery.normalize_email(body.email) if body.email else None
     phone=normalize_phone(body.phone)
@@ -1580,7 +1599,7 @@ def create_staff_invitation(conn,body:StaffInvitationBody,actor,*,draft_only=Fal
     if conn.execute('SELECT 1 FROM users WHERE brand_id=%s AND lower(btrim(email))=%s',(user['brand_id'],email)).fetchone():
         raise db.error(409,'STAFF_IDENTITY_CONFLICT','تعذر إنشاء الدعوة. راجع البريد أو الدعوات المخولة.')
     _assert_staff_phone_available(conn,user['brand_id'],phone)
-    identifier=db.new_id('staff_')
+    identifier=db.new_id('staff_enbprep_' if dedicated_preparer else 'staff_')
     invitation_state='active' if sms_approved else 'pending_email' if ready else 'draft'
     row=conn.execute("INSERT INTO users(id,display_name,email,phone,role,brand_id,branch_ids,active,identity_kind,invitation_status,employee_ref,vehicle) VALUES(%s,%s,%s,%s,%s,%s,%s,false,'pending_email',%s,%s,%s) RETURNING *",(identifier,name,email,phone,body.role,user['brand_id'],db.json(scope),invitation_state,body.employee_ref,db.json(vehicle))).fetchone()
     if sms_approved:
@@ -1812,6 +1831,9 @@ def update_staff_in_tx(conn, identifier, body, user):
     scope=_staff_scope(conn,user,body.branch_ids if body.branch_ids is not None else row['branch_ids'])
     active=body.active if body.active is not None else row['active']
     sms_approved=staff_sms_account_approved(row)
+    from . import enbishan_preparer
+    if enbishan_preparer.mobile_identity(row) and (role_changed or body.email or scope!=row['branch_ids']):
+        raise db.error(409,'PREPARER_SCOPE_FIXED','حساب محضر عنبيشن ١ مخصص لفرعه فقط.')
     if active and not row['active'] and sms_approved:
         require_owner_step_up(conn,user)
     if role_changed and not row['email_verified_at'] and not sms_approved:
@@ -1845,7 +1867,7 @@ def update_staff_in_tx(conn, identifier, body, user):
     if phone!=row['phone'] and row['role']=='owner':
         require_owner_step_up(conn,user)
     phone_changed=phone!=row['phone']
-    if phone_changed and staff_email_retired(row['brand_id']):
+    if phone_changed and (staff_email_retired(row['brand_id']) or enbishan_preparer.mobile_identity(row)):
         # Canonical staff/owner SMS verifies a challenge rather than writing
         # the legacy users.phone_* timestamps. Recognize that actual proof
         # against this account's current mobile before allowing any edit.

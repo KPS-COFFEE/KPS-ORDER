@@ -474,6 +474,9 @@ def list_orders(user=Depends(auth.current_user), limit: int = Query(default=30, 
         conditions.append('o.customer_id=ANY(%s)')
         params.append(auth.customer_ids(user))
     elif user['role'] == 'branch_manager':
+        from .enbishan_preparer import dedicated
+        if dedicated(user):
+            conditions.append("o.brand_id='enbishan' AND o.snapshot->>'enbishan_morning_auto'='true'")
         conditions.append('o.branch_id=ANY(%s)')
         params.append(user['branch_ids'])
     elif auth.has_admin_read_grant(user, 'orders_view'):

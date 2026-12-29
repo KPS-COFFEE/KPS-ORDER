@@ -100,16 +100,18 @@ def _provider_failure(challenge_id, error, *, user_id=None, provider=None):
                 user_id=user_id, provider=provider)
 
 
-def request_sms(body: EmployeeSMSRequest, request: Request):
+def request_sms(body: EmployeeSMSRequest, request: Request, *, preparer=False):
+    from . import enbishan_preparer
+    provider_for = enbishan_preparer.work_provider if preparer else provider_ready
     auth.check_origin(request)
     phone = auth.normalize_phone(body.phone)
-    challenge_id = db.new_id('employee_otp_')
+    challenge_id = db.new_id(enbishan_preparer.PREFIX if preparer else 'employee_otp_')
     ip = request.client.host if request.client else 'unknown'
     try:
         with db.tx() as conn:
             allowed = db.rate_limit(conn,'employee-sms-ip:'+ip,10,600)
             allowed = db.rate_limit(conn,'employee-sms-phone:'+phone,3,600) and allowed
-            provider = provider_ready(conn,body.brand_id)
+            provider = provider_for(conn,body.brand_id)
             if not allowed:
                 _diagnostic(challenge_id, 'request_rate_limited', conn=conn)
     except HTTPException as error:
@@ -132,7 +134,7 @@ def request_sms(body: EmployeeSMSRequest, request: Request):
         require_work_location(conn, request, user)
         outcome = 'eligible' if user else 'account_ineligible_or_ambiguous'
         diagnostic_user_id = user['id'] if user else None
-        if user and not sms_rollout.employee_sms_enabled(user, conn=conn):
+        if user and not (enbishan_preparer.eligible(conn,user) if preparer else sms_rollout.employee_sms_enabled(user, conn=conn)):
             outcome = 'rollout_denied'
             user=None
         if user and portals.enabled() and user['role'] not in portals.PORTAL_ROLES.get(request.url.hostname,frozenset()):
@@ -161,10 +163,10 @@ def request_sms(body: EmployeeSMSRequest, request: Request):
             return {'accepted':True,'challenge_id':challenge_id,'expires_in':300,'channel':'sms','code_length':4}
         _diagnostic(challenge_id, 'provider_accepted', user_id=user['id'], provider=provider, reference=reference)
         with db.tx() as conn:
-            if provider_ready(conn,body.brand_id) != provider:
+            if provider_for(conn,body.brand_id) != provider:
                 raise db.error(503,'EMPLOYEE_SMS_NOT_CERTIFIED','تغير إعداد مزود الرسائل. / SMS provider configuration changed.')
             current = _eligible(conn,body.brand_id,phone,user['id'])
-            if not current:
+            if not current or (preparer and not enbishan_preparer.eligible(conn,current)):
                 raise db.error(403,'EMPLOYEE_LOGIN_UNAVAILABLE','تعذر تسجيل الدخول. / Login unavailable.')
             require_work_location(conn, request, current)
             conn.execute('INSERT INTO otp_challenges(id,brand_id,phone,provider_reference,delivery_channel,expires_at,provider_name,source_user_id) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)',(challenge_id,body.brand_id,phone,reference,'sms',expires,provider,current['id']))
@@ -185,13 +187,16 @@ def verify_sms(body: EmployeeSMSVerify, request: Request, response: Response):
     if not challenge:
         _diagnostic(body.challenge_id, 'challenge_unavailable')
         raise db.error(400,'OTP_EXPIRED','الرمز منتهي أو مستهلك. / Code expired or already used.')
-    if not sms_rollout.employee_sms_enabled({'id':challenge['source_user_id'],'brand_id':challenge['brand_id']}):
+    from . import enbishan_preparer
+    preparer = challenge['id'].startswith(enbishan_preparer.PREFIX)
+    provider_for = enbishan_preparer.work_provider if preparer else provider_ready
+    if not preparer and not sms_rollout.employee_sms_enabled({'id':challenge['source_user_id'],'brand_id':challenge['brand_id']}):
         raise db.error(503,'EMPLOYEE_SMS_NOT_CERTIFIED','رسائل الموظفين غير معتمدة بعد. / Employee SMS is not certified yet.')
     with db.tx() as conn:
-        if provider_ready(conn,challenge['brand_id']) != challenge['provider_name']:
+        if provider_for(conn,challenge['brand_id']) != challenge['provider_name']:
             raise db.error(400,'OTP_INVALID','رمز غير صحيح. / Invalid code.')
         user = _eligible(conn,challenge['brand_id'],challenge['phone'],challenge['source_user_id'],challenge['created_at'])
-        if not user:
+        if not user or (preparer and not enbishan_preparer.eligible(conn,user)):
             raise db.error(403,'EMPLOYEE_LOGIN_UNAVAILABLE','تعذر تسجيل الدخول. / Login unavailable.')
         portals.enforce_role(request,user)
         from .staff_geo_access import require_user as require_work_location
@@ -215,10 +220,10 @@ def verify_sms(body: EmployeeSMSVerify, request: Request, response: Response):
         _diagnostic(body.challenge_id, 'verification_rejected', user_id=challenge['source_user_id'])
         raise db.error(400,'OTP_INVALID','رمز غير صحيح. / Invalid code.')
     with db.tx() as conn:
-        if provider_ready(conn,challenge['brand_id']) != challenge['provider_name']:
+        if provider_for(conn,challenge['brand_id']) != challenge['provider_name']:
             raise db.error(400,'OTP_INVALID','رمز غير صحيح. / Invalid code.')
         user = _eligible(conn,challenge['brand_id'],challenge['phone'],challenge['source_user_id'],challenge['created_at'])
-        if not user:
+        if not user or (preparer and not enbishan_preparer.eligible(conn,user)):
             raise db.error(403,'EMPLOYEE_LOGIN_UNAVAILABLE','تعذر تسجيل الدخول. / Login unavailable.')
         portals.enforce_role(request,user)
         require_work_location(conn, request, user)
