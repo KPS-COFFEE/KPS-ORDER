@@ -45,6 +45,7 @@ def customer_order_view(row):
     result['snapshot'] = operational_view(catalog.customer_quote_view(row['snapshot']))
     if row['snapshot'].get('delivery_period') == 'morning' and row.get('brand_id') == 'enbishan':
         result['snapshot'].pop('manager_shift_id', None)
+        result['snapshot'].pop('enbishan_morning_auto', None)
     if result['snapshot'].get('duplicate_review'):
         result['snapshot']['duplicate_review'] = {'status': result['snapshot']['duplicate_review']['status']}
     if row['snapshot'].get('internal_routing'):
@@ -312,6 +313,10 @@ def _create_order(body, request, user, idempotency_key, *, delivery_center=False
                 morning_duty = morning_delivery.require_duty(conn,body.brand_id,execution_branch_id)
                 if body.brand_id == 'enbishan':
                     quote['manager_shift_id'] = morning_duty
+                    settings = conn.execute('SELECT settings FROM brands WHERE id=%s', (body.brand_id,)).fetchone()
+                    policy = morning_delivery.policy(settings['settings'])
+                    if policy['enabled'] and policy['preparer_user_ids'] and execution_branch_id in policy['execution_branch_ids']:
+                        quote['enbishan_morning_auto'] = True
                     if delivery_center and morning_duty != user.get('_morning_manager_context', {}).get('shift_id'):
                         raise db.error(403, 'MORNING_MANAGER_DUTY', 'أنشئ الطلب من مناوبة الصباح المستلمة.')
             elif body.service == 'delivery' and (config or {}).get('settings', {}).get('delivery_workflow') != 'branch_without_manager':
@@ -363,7 +368,7 @@ def _create_order(body, request, user, idempotency_key, *, delivery_center=False
             from .delivery_workflow import configured_workflow
             quote['delivery_workflow'] = configured_workflow(body.brand_id, (config or {}).get('settings', {}))
             if quote.get('delivery_period') == 'morning':
-                quote['delivery_workflow'] = ('manager_dispatch' if body.brand_id == 'enbishan'
+                quote['delivery_workflow'] = ('manager_dispatch' if body.brand_id == 'enbishan' and not quote.get('enbishan_morning_auto')
                                               else 'branch_fulfillment')
             # Read immutable receipt/policy snapshots before the per-branch
             # counter. The allocation remains in this same atomic transaction,
@@ -890,7 +895,7 @@ def manager_accept(order_id: str, body: ManagerAcceptanceBody,
                                           (order['branch_id'], order['brand_id'])).fetchone()
             if not morning_branch or not morning_delivery.scope_branch(morning_branch, order['brand_id'], manager=True):
                 raise db.error(403, 'MORNING_MANAGER_BRANCH', 'قبول الصباح مخصص لفرع التنفيذ المعتمد في حفر الباطن.')
-        applicable = (order['snapshot'].get('delivery_workflow') == ('manager_dispatch' if enbishan_morning else 'branch_fulfillment') if morning else
+        applicable = (order['snapshot'].get('delivery_workflow') == ('manager_dispatch' if enbishan_morning and not order['snapshot'].get('enbishan_morning_auto') else 'branch_fulfillment') if morning else
                       order['snapshot'].get('delivery_workflow') == 'manager_dispatch'
                       and order['snapshot'].get('delivery_period') != 'morning')
         if order['service'] != 'delivery' or not applicable:
@@ -915,6 +920,11 @@ def manager_accept(order_id: str, body: ManagerAcceptanceBody,
             db.event(conn, order_id, user['id'], 'preparation.accepted', details)
             db.audit(conn, user['id'], 'order.manager_accepted', 'order', order_id, details)
             result = {'order': row}
+            if enbishan_morning and order['snapshot'].get('enbishan_morning_auto'):
+                from . import enbishan_dispatch
+                result['auto_assignment'] = enbishan_dispatch.try_assign(conn, order_id)
+                result['order'] = conn.execute('SELECT * FROM orders WHERE id=%s', (order_id,)).fetchone()
+                enbishan_dispatch.enrich(conn,[result['order']])
             if morning_branch and not enbishan_morning:
                 from .branch_printing import enqueue_morning_preparer_receipt
                 result['printing'] = enqueue_morning_preparer_receipt(
@@ -943,10 +953,12 @@ def preparation(order_id: str, body: PreparationBody, user=Depends(auth.require_
         from . import morning_delivery
         morning_delivery.authorize_order(conn,user,visible,preparation=user['role']=='branch_manager')
         from . import morning_dispatch
-        if morning_dispatch.actual_morning(visible):
+        from . import enbishan_dispatch
+        dispatch = enbishan_dispatch if visible['brand_id']=='enbishan' else morning_dispatch
+        if dispatch.actual_morning(visible):
             # Assignment/closure already use this lock order. Acquire the lane
             # before locking the order, including acceptance→auto-assignment.
-            morning_dispatch.lock_operations(conn)
+            dispatch.lock_operations(conn)
         morning_fallback = bool(user.get('_morning_manager_context') and morning_dispatch.launch_order(conn,visible)
                                 and body.status in {'preparing','ready'})
         if morning_fallback and (body.status not in {'preparing','ready'}
@@ -1018,8 +1030,8 @@ def preparation(order_id: str, body: PreparationBody, user=Depends(auth.require_
             result = {'order': row}
             if morning_preparer and current == 'new' and body.status == 'accepted':
                 result['printing'] = branch_printing.enqueue_morning_preparer_receipt(conn, user, row, morning_preparer)
-            if body.status in {'accepted','preparing','ready'} and morning_dispatch.actual_morning(row):
-                result['auto_assignment'] = morning_dispatch.try_assign(conn, order_id)
+            if body.status in {'accepted','preparing','ready'} and dispatch.actual_morning(row):
+                result['auto_assignment'] = dispatch.try_assign(conn, order_id)
                 if result['auto_assignment']['status'] == 'assigned':
                     result['order'] = conn.execute('SELECT * FROM orders WHERE id=%s', (order_id,)).fetchone()
                 morning_dispatch.enrich(conn,[result['order']])

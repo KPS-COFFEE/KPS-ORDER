@@ -33,12 +33,17 @@ def actual_morning(order):
 
 
 def launch_order(c, order):
+    if order and order.get('brand_id') == 'enbishan':
+        from . import enbishan_dispatch
+        return enbishan_dispatch.launch_order(c, order)
     if not actual_morning(order):return False
     branch=c.execute('SELECT branch_no,city FROM branches WHERE id=%s AND brand_id=%s', (order['branch_id'],'kps')).fetchone()
     return bool(branch and branch['branch_no']==2 and catalog.normalize_city(branch['city'])=='حفر الباطن')
 
 
 def enrich(c, rows):
+    from . import enbishan_dispatch
+    enbishan_dispatch.enrich(c, rows)
     selected={row['id']:row for row in rows if actual_morning(row)}
     if not selected:return
     brand=c.execute("SELECT settings FROM brands WHERE id='kps'").fetchone()

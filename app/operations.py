@@ -1096,9 +1096,11 @@ def _eligible_driver_shift(c, s, order, *, observational):
                 and not accepted_order(c, principal, order, shift_id=manager['id'])):
             fail(409, 'اختر سائقًا تابعًا لمناوبة صباحية أو مستلمًا للطلب بالتسليم.')
         from . import morning_dispatch
-        if morning_dispatch.actual_morning(order):
+        from . import enbishan_dispatch
+        enb_auto = enbishan_dispatch.actual_morning(order)
+        if morning_dispatch.actual_morning(order) or enb_auto:
             branch=c.execute('SELECT branch_no,city FROM branches WHERE id=%s AND brand_id=%s',(order['branch_id'],order['brand_id'])).fetchone()
-            if branch and branch['branch_no']==2 and ''.join(branch['city'].split())=='حفرالباطن':
+            if branch and branch['branch_no']==(1 if enb_auto else 2) and ''.join(branch['city'].split())=='حفرالباطن':
                 if driver.get('invitation_status','active')!='active' or principal.get('invitation_status','active')!='active':
                     raise db.error(409,'MORNING_EMPLOYEE_INACTIVE','اعتماد حساب السائق أو مدير الصباح غير ساري.')
                 if s['branch_ids'] != [order['branch_id']] or manager['branch_ids'] != [order['branch_id']]:
@@ -1122,7 +1124,7 @@ def assign_in_transaction(c,user,oid,body):
     from . import morning_delivery
     morning_delivery.authorize_order(c, user, o)
     if (o.get('snapshot', {}).get('delivery_period') == 'morning' and o['preparation_status'] == 'new'
-            and not (o['brand_id'] == 'enbishan' and body.accept_order)):
+            and not (o['brand_id'] == 'enbishan' and body.accept_order and not o['snapshot'].get('enbishan_morning_auto'))):
         fail(409, 'ينتظر الطلب الصباحي قبول محضّر الفرع قبل الإسناد.')
     if o['service']!='delivery' or o['preparation_status'] in ('cancelled','rejected','completed') or o.get('completed_at'):fail(409,'الطلب غير قابل للإسناد')
     from .order_amendments import guard
@@ -1169,8 +1171,8 @@ def assign(oid:str,body:Assignment,request:Request,user=Depends(auth.current_use
         order_access(c,user,visible)
         morning_delivery.authorize_order(c,user,visible)
         if user.get('_morning_manager_context'):
-            from .morning_dispatch import lock_operations
-            lock_operations(c)
+            from . import morning_dispatch, enbishan_dispatch
+            (enbishan_dispatch if user['brand_id']=='enbishan' else morning_dispatch).lock_operations(c)
             target = lock_shift(c, body.driver_shift_id)
             shift_access(c, user, target)
             eligible_driver_shift(c, target, visible)
@@ -1457,8 +1459,8 @@ def task_handover(tid:str,body:TaskHandover,request:Request,user=Depends(auth.cu
     roles(user,'owner','delivery_manager')
     with db.tx() as c:
         if user.get('_morning_manager_context'):
-            from .morning_dispatch import lock_operations
-            lock_operations(c)
+            from . import morning_dispatch, enbishan_dispatch
+            (enbishan_dispatch if user['brand_id']=='enbishan' else morning_dispatch).lock_operations(c)
             prior = c.execute('SELECT * FROM driver_tasks WHERE id=%s', (tid,)).fetchone()
             if not prior:fail(404,'المهمة غير موجودة')
             shift_access(c,user,lock_shift(c,prior['shift_id']))
