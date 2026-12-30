@@ -166,9 +166,60 @@ def decide_in_tx(c, user, sid, body):
     return {'shift_id': sid, 'status': 'open', 'authorization': approval}
 
 
+def shared_decision(c, user, sid, body, request):
+    """Handle a brand inbox click without permitting single-leg authorization."""
+    from . import central_workdays as days, morning_manager_context as morning
+    days.lock_lanes(c)
+    source = driver_shift(c, user, sid)
+    manager(c, user, source)
+    # Resolve the manager from the database, never project a scoped morning
+    # context onto another brand. Check both actual parent duties separately.
+    actor = c.execute("SELECT * FROM users WHERE id=%s AND active", (user['id'],)).fetchone()
+    if not actor or actor['role'] != user['role']:
+        raise db.error(403, 'CLOSURE_FORBIDDEN', 'غير مصرح.')
+    day, legs = days.authorized(c, actor, sid, manager=True)
+    if (day['kind'] != 'driver' or len(legs) != 2 or
+            {s['brand_id'] for _, s in legs} != {'kps', 'enbishan'} or
+            sid not in {s['id'] for _, s in legs}):
+        raise db.error(409, 'CENTRAL_WORKDAY_INTEGRITY', 'راجع سجلات الوردية المشتركة.')
+    checked = []
+    for principal, shift in legs:
+        if morning.enabled(user):
+            principal = morning.resolve(c, principal, shift_id=shift['manager_shift_id'])
+        manager(c, principal, shift)
+        checked.append((principal, shift))
+
+    def perform():
+        return apply_shared_decision(c, checked, source, body, days)
+    return mutate(c, user, request, 'driver_closure.decision:'+sid, body.model_dump(), perform)
+
+
+def apply_shared_decision(c, checked, source, body, days):
+    origin = source.get('closure_authorization') or {}
+    # Both requests are stamped by PostgreSQL now() in the same transaction.
+    for _, shift in checked:
+        pending = shift.get('closure_authorization') or {}
+        if (not body.request_id or origin.get('id') != body.request_id
+                or not origin.get('requested_at') or not pending.get('id')
+                or pending.get('requested_at') != origin['requested_at']
+                or pending.get('status') != 'requested'
+                or pending.get('scheduled_end_at') != safe(shift.get('scheduled_end_at'))
+                or shift['status'] != 'open'):
+            raise db.error(409, 'CLOSURE_REQUEST_STALE', 'تغيّر طلب إنهاء الوردية. حدّث الشاشة.')
+    with days.action():
+        results = {}
+        for principal, shift in checked:
+            local = body.model_copy(update={'request_id': shift['closure_authorization']['id']})
+            results[shift['id']] = decide_in_tx(c, principal, shift['id'], local)
+        return results[source['id']]
+
+
 @router.post('/{sid}/decision')
 def decide(sid: str, body: Decision, request: Request, user=Depends(auth.current_user)):
     with db.tx() as c:
+        from .central_workdays import association
+        if association(c, sid):
+            return shared_decision(c, user, sid, body, request)
         s = driver_shift(c, user, sid); manager(c, user, s)
         def perform():
             return decide_in_tx(c, user, sid, body)
