@@ -31,7 +31,52 @@ def accounting(user):
     return user['role'] in {'owner','admin'} and auth.has_permission(user,'accounting_review')
 
 
-def authorize(c,user,sid,*,manager=False,lock=True):
+def morning_receipt_scope(c, user, sid, permission):
+    """Require both live morning parent duties and the submitted driver pair."""
+    from . import morning_manager_context as morning
+    def denied():
+        raise db.error(403, 'MORNING_RECEIPT_SCOPE', 'التقفيلة خارج نطاق مناوبتك الصباحية.')
+    if (user.get('role') != 'delivery_manager' or not morning.enabled(user)
+            or morning.enabled(user).get('bootstrap') or not auth.has_permission(user, permission)):
+        denied()
+    actor = c.execute("SELECT * FROM users WHERE id=%s AND active AND role='delivery_manager'",
+                      (user['id'],)).fetchone()
+    if not actor:
+        denied()
+    # Only existing central duties may drain. No new group or historical grants.
+    day, legs = workdays.authorized(c, actor, sid, manager=True)
+    if (day['kind'] != 'driver' or len(legs) != 2
+            or {s['brand_id'] for _, s in legs} != {'kps', 'enbishan'}
+            or len({s['delivery_operational_date'] for _, s in legs}) != 1):
+        denied()
+    declaration = latest(c, day['id'])
+    if not declaration:
+        denied()
+    snapshot = declaration['expected_snapshot']
+    if len(snapshot) != 2 or {
+            (r['shift_id'], r['brand_id'], r['manager_shift_id'], r['manager_user_id']) for r in snapshot
+    } != {(s['id'], s['brand_id'], s['manager_shift_id'], user['id']) for _, s in legs}:
+        denied()
+    checked = []
+    for principal, shift in legs:
+        if (shift['status'] != 'submitted' or not shift['manager_shift_id']
+                or (shift.get('submission') or {}).get('shared_declaration_id') != declaration['id']
+                or (shift.get('delivery_window_snapshot') or {}).get('period') != 'morning'):
+            denied()
+        scoped = morning.resolve(c, principal, shift_id=shift['manager_shift_id'])
+        ops.shift_access(c, scoped, shift, manager=True)
+        if not auth.has_permission(scoped, permission):
+            denied()
+        checked.append((scoped, shift))
+    if not any(s['id'] == sid and s['brand_id'] == user['brand_id']
+               and s['manager_shift_id'] == morning.enabled(user)['shift_id'] for _, s in checked):
+        denied()
+    return day, workdays.ordered(checked, day['anchor_shift_id'])
+
+
+def authorize(c,user,sid,*,manager=False,lock=True,morning_permission=None):
+    if morning_permission and user.get('_morning_manager_context'):
+        return morning_receipt_scope(c, user, sid, morning_permission)
     workdays.require_enabled(user,'accounting_review' if accounting(user) else 'shifts_view',existing_sid=sid)
     day,legs=workdays.authorized(c,user,sid,manager=manager,capability='accounting_review' if accounting(user) else None,
                                historical_closure=True,lock=lock)
@@ -201,7 +246,7 @@ class Return(ops.OperationBody):
 @router.get(BASE+'/physical-closure')
 def detail(sid:str,user=Depends(auth.current_user)):
     with db.tx() as c:
-        day,legs=authorize(c,user,sid)
+        day,legs=authorize(c,user,sid,morning_permission='shifts_view')
         return view(c,user,day,legs)
 
 
@@ -267,7 +312,7 @@ def receive(sid:str,body:PhysicalReceipt,request:Request,user=Depends(auth.curre
     ops.roles(user,'delivery_manager')
     if not auth.has_permission(user,'shifts_delegate_close'):raise db.error(403,'SHARED_CLOSURE_FORBIDDEN','غير مخول للاستلام.')
     with db.tx() as c:
-        workdays.lock_lanes(c);day,legs=authorize(c,user,sid,manager=True)
+        workdays.lock_lanes(c);day,legs=authorize(c,user,sid,manager=True,morning_permission='shifts_delegate_close')
         def perform():
             declaration=latest(c,day['id'])
             if not declaration or declaration['id']!=body.declaration_id or c.execute('SELECT 1 FROM shared_driver_closure_returns WHERE declaration_id=%s',(body.declaration_id,)).fetchone():raise db.error(409,'SHARED_DECLARATION_STALE','تغيرت التقفيلة؛ حدّث الشاشة.')
@@ -319,7 +364,7 @@ def approve_physical(sid:str,body:ManagerApproval,request:Request,user=Depends(a
     ops.roles(user,'delivery_manager')
     if not auth.has_permission(user,'shifts_approve'):raise db.error(403,'SHARED_CLOSURE_FORBIDDEN','غير مخول لاعتماد التقفيلة.')
     with db.tx() as c:
-        workdays.lock_lanes(c);day,legs=authorize(c,user,sid,manager=True)
+        workdays.lock_lanes(c);day,legs=authorize(c,user,sid,manager=True,morning_permission='shifts_approve')
         def perform():
             declaration=latest(c,day['id'])
             if not declaration or declaration['id']!=body.declaration_id or c.execute('SELECT 1 FROM shared_driver_closure_returns WHERE declaration_id=%s',(body.declaration_id,)).fetchone():raise db.error(409,'SHARED_DECLARATION_STALE','تغيرت التقفيلة؛ حدّث الشاشة.')
