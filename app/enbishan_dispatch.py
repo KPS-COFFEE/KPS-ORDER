@@ -120,6 +120,13 @@ def try_assign(c, oid):
             # candidate. No partial task/assignment can survive that rejection.
             with c.transaction():
                 shift = operations.lock_shift(c, row['id'])
+                if (shift.get('vehicle_log') or {}).get('central_vehicle_shift_id'):
+                    count = c.execute("SELECT count(*) AS n FROM driver_tasks WHERE driver_id=%s "
+                                      "AND status NOT IN ('delivered','cancelled','transferred','reassigned')",
+                                      (shift['user_id'],)).fetchone()['n']
+                    if count >= CAPACITY:
+                        saturated = True
+                        continue
                 manager = operations.eligible_driver_shift(c, shift, order)
                 principal = c.execute('SELECT * FROM users WHERE id=%s', (manager['user_id'],)).fetchone()
                 principal = multibrand.project(c, principal, 'enbishan')
@@ -154,7 +161,12 @@ def tick():
         for row in rows:
             if time.monotonic()-started >= TICK_BUDGET_SECONDS:break
             with c.transaction():
-                assigned += try_assign(c, row['id'])['status'] == 'assigned'
+                result = try_assign(c, row['id'])
+                if result['status'] == 'assigned':
+                    assigned += 1
+                elif result.get('reason') == 'no_eligible_driver':
+                    from .enbishan_shared_morning import retry
+                    assigned += retry(c, row['id'])
         return assigned
 
 
