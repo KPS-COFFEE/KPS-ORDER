@@ -46,6 +46,7 @@ ENDPOINTS['route_eta'] = {'route_eta'}
 ENDPOINTS['tracking_ingest'] = {'history', 'resolve_alert'}
 ENDPOINTS['map_services'] = {'recommendations', 'health', 'alerts', 'zones', 'plan', 'trips'}
 ENDPOINTS['driver_closure'] = {'listing', 'schedule', 'decide'}
+ENDPOINTS['morning_manager_vault'] = {'preview', 'finish'}
 ENDPOINTS['aggregate_driver_closure'] = {'detail', 'receive', 'approve_physical'}
 ENDPOINTS['dispatch_map'] = {'map_config', 'driver_locations', 'discover_driver_routes', 'permit_driver_route'}
 ENDPOINTS['driver_work_hours'] = {'report'}
