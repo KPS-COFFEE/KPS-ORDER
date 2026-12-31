@@ -143,6 +143,10 @@ def apply(conn, user, request, *, session=False):
     module = getattr(endpoint, '__module__', '').rsplit('.', 1)[-1]
     name = getattr(endpoint, '__name__', '')
     scoped = resolve(conn, user, allow_bootstrap=session or module == 'operations' and name in {'open_shift', 'shifts'})
+    if session and enabled(scoped).get('bootstrap'):
+        from .shared_manager_start import eligible
+        if eligible(conn, scoped):
+            enabled(scoped)['shared_morning'] = True
     if request.method=='GET' and ((module=='order_financial_cases' and name in {'journey','inbox'}) or (module=='orders' and name=='get_order') or (module=='order_interventions' and name=='read')):
         scoped['_morning_history_read']=True
     if module=='financial_clarifications' and name in {'listing','decide'}:
