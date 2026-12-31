@@ -44,6 +44,15 @@ def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
         branch = c.execute("SELECT * FROM branches WHERE id='enbishan-test-1'").fetchone()
         settings = c.execute("SELECT settings FROM brands WHERE id='enbishan'").fetchone()['settings']
         assert morning_delivery.active(branch, settings, clock) == (9 <= hour < 12)
+        from app.shared_manager_start import second_window
+        hours = [{'days': list(range(7)), 'start': '13:00', 'end': '23:00'}]
+        c.execute("UPDATE branches SET settings=jsonb_set(settings,'{delivery_hours}',%s) WHERE id='enbishan-test-1'",
+                  (db.json(hours),))
+        en = next(r['id'] for r in rows if r['brand_id']=='enbishan')
+        assert second_window(c, 'enbishan-test-1', clock.replace(hour=12)) is None
+        assert second_window(c, 'enbishan-test-1', clock.replace(hour=13)) == en
+        assert second_window(c, 'enbishan-test-1', clock.replace(hour=16)) is None
+        assert second_window(c, 'enbishan-test-2', clock.replace(hour=13)) is None
     for b in ('enbishan','kps'):
         current = actor('manager', b).get('/api/session').json()['user']['delivery_context']
         assert current['shift_id'] == next(r['id'] for r in rows if r['brand_id']==b)
