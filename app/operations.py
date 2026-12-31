@@ -273,7 +273,7 @@ class ShiftOpen(OperationBody):
     reason: str=''
 
 
-def delivery_shift_window(c, brand, branches, *, manager_preparation=False, delivery_period=None, principal=None, admission_at=None):
+def delivery_shift_window(c, brand, branches, *, manager_preparation=False, delivery_period=None, principal=None, admission_at=None, shared_manager=False):
     """Gate fresh staffing; existing tasks and closures never expire by clock.
 
     Unconfigured legacy/internal brands retain their existing staffing flow.
@@ -287,7 +287,9 @@ def delivery_shift_window(c, brand, branches, *, manager_preparation=False, deli
     if brand_settings.get('services', {}).get('delivery', True) is not True:
         fail(409, 'خدمة التوصيل موقوفة من إدارة البراند؛ يمكن إكمال الشفتات القائمة وتقفيلها.')
     morning = delivery_period == 'morning'
-    morning_status = morning_delivery.manager_shift_status(now, brand_id=brand) if morning and manager_preparation else None
+    # Shared manager attendance follows KPS. Customer availability is unchanged.
+    clock_brand = 'kps' if shared_manager and morning and manager_preparation else brand
+    morning_status = morning_delivery.manager_shift_status(now, brand_id=clock_brand) if morning and manager_preparation else None
     if morning:
         approved = morning_delivery.policy(brand_settings)
         if (not principal or not principal.get('active') or principal.get('brand_id') != brand
@@ -297,12 +299,13 @@ def delivery_shift_window(c, brand, branches, *, manager_preparation=False, deli
         # Only manager preparation evaluates the existing policy at its upcoming
         # duty opening. Customer intake and driver hours retain their own clock.
         admission_clock = datetime.fromisoformat(morning_status['current_window_start']) if morning_status and morning_status['open'] else now
-        if not branches or any(not morning_delivery.active(b, brand_settings, admission_clock)
+        if not branches or any(not (morning_delivery.enabled_for_branch(b, brand_settings) if shared_manager
+                                    else morning_delivery.active(b, brand_settings, admission_clock))
                                or b['id'] not in approved['execution_branch_ids'] for b in branches):
             fail(409, 'الفترة الصباحية مغلقة أو الفرع غير معتمد للتنفيذ.')
     for branch in branches:
         settings = branch['settings']
-        hours = morning_delivery.hours_for(brand, manager=manager_preparation) if morning else settings.get('delivery_hours')
+        hours = morning_delivery.hours_for(clock_brand, manager=manager_preparation) if morning else settings.get('delivery_hours')
         if not morning and brand == 'enbishan' and morning_delivery.scope_branch(branch, brand):
             hours = morning_delivery.enbishan_evening_hours(hours)
             if not hours and morning_delivery.active(branch, brand_settings, now):
@@ -321,7 +324,7 @@ def delivery_shift_window(c, brand, branches, *, manager_preparation=False, deli
         if not status['open']:
             if manager_preparation:
                 raise db.error(409, 'MORNING_MANAGER_SHIFT_HOURS' if morning else 'MANAGER_SHIFT_HOURS',
-                               ('يتاح تجهيز مدير صباح عنبيشن من 08:45 بتوقيت السعودية.' if brand == 'enbishan' else 'يتاح تجهيز مدير الصباح من 03:45 صباحًا في الأيام العادية، والجمعة من 12:15 ظهرًا بتوقيت السعودية.') if morning else
+                               ('يتاح تجهيز مدير صباح عنبيشن من 08:45 بتوقيت السعودية.' if clock_brand == 'enbishan' else 'يتاح تجهيز مدير الصباح من 03:45 صباحًا في الأيام العادية، والجمعة من 12:15 ظهرًا بتوقيت السعودية.') if morning else
                                'شفت المدير مغلق الآن. لفترة التوصيل التي تبدأ 16:00، يتاح التجهيز من 15:45 بتوقيت السعودية؛ استقبال العملاء يبدأ 16:00.')
             fail(409, service_hours.closed_delivery_message(hours, now))
         windows[branch['id']] = {'hours': hours, 'window_start': status['current_window_start'],
@@ -384,7 +387,7 @@ def driver_shift_window(c, brand, branches, manager, principal):
     return operational_date, snapshot
 
 
-def open_shift_in_tx(c, user, body, *, vehicle_anchor=None, adoption_anchor=None):
+def open_shift_in_tx(c, user, body, *, vehicle_anchor=None, adoption_anchor=None, shared_manager=False):
     """Canonical opening checks, reusable by an atomic central workday."""
     context = user.get('_morning_manager_context')
     target=user if not body.user_id or body.user_id==user['id'] else c.execute('SELECT * FROM users WHERE id=%s',(body.user_id,)).fetchone()
@@ -505,7 +508,7 @@ def open_shift_in_tx(c, user, body, *, vehicle_anchor=None, adoption_anchor=None
     else:
         operational_date, delivery_window = delivery_shift_window(
             c, brand, branch_rows, manager_preparation=True,
-            delivery_period=period, principal=target,
+            delivery_period=period, principal=target, shared_manager=shared_manager,
             admission_at=continuation['opened_at'] if continuation else None)
     if continuation and continuation.get('delivery_operational_date') is not None:
         operational_date = continuation['delivery_operational_date']
@@ -574,6 +577,12 @@ def open_shift(body:ShiftOpen,request:Request,user=Depends(auth.current_user)):
     if user['role']=='driver' and body.branch_ids and set(body.branch_ids)!=set(user.get('branch_ids',[])):
         fail(403,'فروع السائق يحددها مدير التوصيل؛ لا يمكن تغيير نطاق الشفت')
     with db.tx() as c:
+        if context and context.get('bootstrap'):
+            from . import shared_manager_start, central_workdays
+            if shared_manager_start.eligible(c, user):
+                central_workdays.lock_lanes(c)
+                return mutate(c, user, request, 'shift.open', body.model_dump(),
+                              lambda: shared_manager_start.start(c, user))
         if context and context.get('bootstrap') and c.execute("SELECT 1 FROM retained_carryovers WHERE user_id=%s AND to_shift_id IS NULL AND archived_test_at IS NULL LIMIT 1",(user['id'],)).fetchone():
             raise db.error(403,'MORNING_CARRYOVER_NOT_ALLOWED','راجع اعتماد العهدة السابقة قبل فتح مناوبة الصباح المحدودة.')
         def perform():
