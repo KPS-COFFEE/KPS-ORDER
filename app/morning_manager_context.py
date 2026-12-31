@@ -85,7 +85,10 @@ def resolve(conn, user, *, shift_id=None, allow_bootstrap=False):
     duty = conn.execute("SELECT * FROM shifts WHERE user_id=%s AND brand_id=%s AND kind='manager' "
         "AND status IN ('open','closing','submitted') AND delivery_window_snapshot->>'period'='morning' "
         "ORDER BY opened_at DESC,id DESC LIMIT 1", (user['id'], user['brand_id'])).fetchone()
-    if brand == 'enbishan' and allow_bootstrap and not shift_id and duty:
+    # Yesterday's submitted duty can still await accounting after staff clocked out.
+    # Only the new-day entry point may disregard it. Keep explicit reads scoped.
+    if (allow_bootstrap and not shift_id and duty
+            and (brand == 'enbishan' or duty.get('staffing_ended_at'))):
         from . import service_hours
         if duty['delivery_operational_date'] != service_hours.delivery_operational_date():
             duty = None

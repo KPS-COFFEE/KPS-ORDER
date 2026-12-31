@@ -92,3 +92,34 @@ def test_unknown_header_and_unlisted_endpoint_are_rejected_before_db_reads():
                  'endpoint':SimpleNamespace(__module__='app.admin',__name__='export')})
     with pytest.raises(HTTPException) as e:context.apply(None,user(),req)
     assert e.value.status_code==403
+
+
+@pytest.mark.parametrize('day,ended,explicit,bootstrap', [
+    (30, True, False, True),
+    (30, False, False, False),
+    (30, True, True, False),
+    (31, True, False, False),
+    (31, False, False, False),
+])
+def test_kps_morning_rollover_keeps_accounting_separate(monkeypatch, day, ended, explicit, bootstrap):
+    from datetime import date, datetime
+    from unittest.mock import MagicMock
+    from app import morning_delivery, service_hours
+
+    monkeypatch.setattr(service_hours, 'delivery_operational_date', lambda: date(2026, 12, 31))
+    monkeypatch.setattr(morning_delivery, 'policy', lambda settings: {
+        'manager_user_ids': ['manager'], 'enabled': True, 'execution_branch_ids': ['branch2']})
+    duty = {'id': 'prior', 'branch_ids': ['branch2'], 'delivery_operational_date': date(2026, 12, day),
+            'status': 'submitted' if ended else 'open',
+            'staffing_ended_at': datetime(2026, 12, 31, 8, 20) if ended else None}
+    original = deepcopy(duty)
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.side_effect = [{'settings': {}}, duty]
+    conn.execute.return_value.fetchall.side_effect = [[{'id': 'branch2', 'city': 'حفر الباطن', 'branch_no': 2}], []]
+    scoped = context.resolve(conn, user(), allow_bootstrap=True, shift_id='prior' if explicit else None)
+    view = scoped['_morning_manager_context']
+    assert bool(view.get('bootstrap')) == bootstrap
+    assert view['shift_id'] == (None if bootstrap else 'prior')
+    assert scoped['branch_ids'] == ['branch2']
+    assert duty == original
+    assert all(call.args[0].lstrip().startswith('SELECT') for call in conn.execute.call_args_list)
