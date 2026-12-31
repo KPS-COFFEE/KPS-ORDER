@@ -255,11 +255,14 @@ def _create_order(body, request, user, idempotency_key, *, delivery_center=False
             delivery_center_scope(conn,user,body.branch_id)
             if user.get('_morning_manager_context'):
                 from . import morning_delivery
+                from .shared_manager_start import second_window
                 branch = conn.execute('SELECT * FROM branches WHERE id=%s AND brand_id=%s',
                                       (body.branch_id, body.brand_id)).fetchone()
                 brand = conn.execute('SELECT settings FROM brands WHERE id=%s', (body.brand_id,)).fetchone()
                 if (not branch or not morning_delivery.scope_branch(branch, body.brand_id, manager=True)
-                        or not morning_delivery.active(branch, (brand or {}).get('settings'))):
+                        or not (morning_delivery.active(branch, (brand or {}).get('settings'))
+                                or (body.brand_id == 'enbishan' and user['_morning_manager_context'].get('shift_id')
+                                    and second_window(conn, body.branch_id) == user['_morning_manager_context']['shift_id']))):
                     raise db.error(403, 'MORNING_CUSTOMER_ORDER_SCOPE',
                                    'استقبال طلبات مدير الصباح متاح في الفرع والفترة الصباحية المعتمدين فقط.')
         else:
@@ -280,6 +283,14 @@ def _create_order(body, request, user, idempotency_key, *, delivery_center=False
                 from .complimentary_authorizations import check
                 authorization=check(conn,body,order_id=order_id,actor_id=user['id'],quote=quote)
                 quote=complimentary.prepare(quote,body.kind,body.reason,user['id'],authorization)
+            paired_duty = None
+            if (body.service == 'delivery' and body.brand_id == 'enbishan'
+                    and quote.get('delivery_period') != 'morning'
+                    and (not delivery_center or user.get('_morning_manager_context'))):
+                from .shared_manager_start import second_window
+                paired_duty = second_window(conn, quote['branch_id'])
+                if paired_duty:
+                    quote['delivery_period'] = 'morning'
             if body.service=='delivery' and quote.get('delivery_period')=='morning':
                 # The same decision/evidence authority applies in both shifts.
                 # Morning timing, preparation and auto-assignment stay frozen in
@@ -310,7 +321,7 @@ def _create_order(body, request, user, idempotency_key, *, delivery_center=False
                 raise db.error(409, 'PRICE_CHANGED', 'تغير سعر الطلب. راجع الإجمالي الجديد وأكد موافقتك.')
             if quote.get('delivery_period') == 'morning':
                 from . import morning_delivery
-                morning_duty = morning_delivery.require_duty(conn,body.brand_id,execution_branch_id)
+                morning_duty = paired_duty or morning_delivery.require_duty(conn,body.brand_id,execution_branch_id)
                 if body.brand_id == 'enbishan':
                     quote['manager_shift_id'] = morning_duty
                     settings = conn.execute('SELECT settings FROM brands WHERE id=%s', (body.brand_id,)).fetchone()
