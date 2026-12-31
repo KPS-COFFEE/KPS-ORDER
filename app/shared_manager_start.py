@@ -50,3 +50,39 @@ def start(c, user):
     if not legs['kps']['delivery_operational_date'] or legs['kps']['delivery_operational_date'] != legs['enbishan']['delivery_operational_date']:
         raise db.error(409, 'MORNING_PAIR_DATE', 'تختلف أيام التشغيل. راجع المناوبة السابقة.')
     return {'shift': legs[user['brand_id']], 'shared_morning': True}
+
+
+def second_window(c, branch_id, now=None):
+    """Classify already available Enbishan 1 orders, never extend the storefront clock."""
+    from . import service_hours
+    now = now or service_hours.now_riyadh()
+    if not (12 <= now.hour < 16) or not central_operations.enabled():
+        return None
+    row = c.execute("SELECT b.*,br.settings AS brand_settings FROM branches b "
+                    "JOIN brands br ON br.id=b.brand_id WHERE b.id=%s AND b.brand_id='enbishan' "
+                    "AND b.branch_no=1 AND br.active", (branch_id,)).fetchone()
+    if not row or not morning_delivery.enabled_for_branch(row, row['brand_settings']):
+        return None
+    hours = morning_delivery.enbishan_evening_hours(row['settings'].get('delivery_hours'))
+    if not hours or not service_hours.hours_open(hours, now):
+        return None
+    policy = morning_delivery.policy(row['brand_settings'])
+    duty = c.execute("""
+        SELECT e.id,e.user_id FROM shifts e JOIN shifts k ON k.user_id=e.user_id
+          AND k.delivery_operational_date=e.delivery_operational_date
+        WHERE e.brand_id='enbishan' AND k.brand_id='kps' AND e.kind='manager' AND k.kind='manager'
+          AND e.status='open' AND k.status='open'
+          AND e.delivery_window_snapshot->>'period'='morning'
+          AND k.delivery_window_snapshot->>'period'='morning'
+          AND e.staffing_ended_at IS NULL AND k.staffing_ended_at IS NULL
+          AND e.manager_admission_ended_at IS NULL AND k.manager_admission_ended_at IS NULL
+          AND e.delivery_operational_date=%s AND e.branch_ids=jsonb_build_array(%s::text)
+          AND e.user_id=ANY(%s) ORDER BY e.opened_at DESC,e.id DESC LIMIT 1 FOR SHARE OF e,k
+        """, (service_hours.delivery_operational_date(now), branch_id, policy['manager_user_ids'])).fetchone()
+    if not duty:
+        return None
+    actor = c.execute("SELECT * FROM users WHERE id=%s AND active AND role='delivery_manager' "
+                      "AND invitation_status='active'", (duty['user_id'],)).fetchone()
+    principal = multibrand.project(c, actor, 'enbishan')
+    if principal and branch_id in principal['branch_ids']:
+        return duty['id']
