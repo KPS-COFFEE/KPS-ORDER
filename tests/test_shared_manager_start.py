@@ -1,0 +1,49 @@
+"""Real isolated morning shift starts, no production accounts."""
+from datetime import datetime
+import pytest
+from app import db, service_hours, morning_delivery, operations
+from test_central_workdays import central
+from test_enbishan_dual_brand import dual
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize('brand,hour,blocked', [
+    ('kps', 7, False), ('enbishan', 10, False), ('kps', 13, False), ('kps', 10, True)])
+def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
+    client, actor, post, _, _ = central
+    clock = datetime(2026, 12, 31, hour, tzinfo=operations.RIYADH)
+    monkeypatch.setattr(service_hours, 'now_riyadh', lambda: clock)
+    with db.tx() as c:
+        c.execute("UPDATE users SET invitation_status='active' WHERE id='dual-manager'")
+        branch = c.execute("SELECT id FROM branches WHERE brand_id='kps' AND branch_no=2").fetchone()
+        if not branch:
+            c.execute("INSERT INTO branches(id,branch_no,source_id,brand_id,name,city,settings) "
+                      "SELECT 'test-k2',2,'test-k2','kps','Test','حفر الباطن',settings FROM branches WHERE id='kps-branch-1'")
+        k = branch['id'] if branch else 'test-k2'
+        c.execute("UPDATE users SET branch_ids=%s WHERE id='dual-manager'", (db.json([k]),))
+        for b, bid in [('kps', k), ('enbishan', 'enbishan-test-1')]:
+            config = dict(enabled=True, manager_user_ids=['dual-manager'], execution_branch_ids=[bid])
+            c.execute("UPDATE brands SET settings=jsonb_set(settings,'{morning_delivery}',%s) WHERE id=%s",
+                      (db.json(config), b))
+            c.execute("UPDATE branches SET city='حفر الباطن',settings=settings||%s::jsonb WHERE id=%s",
+                      (db.json(dict(active=True, delivery_enabled=not (blocked and b=='enbishan'))), bid))
+    actor('manager', brand).headers['X-Delivery-Period'] = 'morning'
+    view = client.get('/api/session').json()['user']['delivery_context']
+    assert view['bootstrap'] and view['shared_morning']
+    body = dict(kind='manager', delivery_period='morning', branch_ids=view['branch_ids'])
+    result = post('manager', '/api/shifts', body, brand, status=409 if blocked else 200)
+    with db.tx() as c:
+        rows = c.execute("SELECT * FROM shifts WHERE user_id='dual-manager'").fetchall()
+        if blocked:
+            assert not rows
+            return
+        assert result['shared_morning'] and result['shift']['brand_id'] == brand
+        assert len(rows)==2 and {r['brand_id'] for r in rows}=={'kps','enbishan'}
+        assert all(r['opening_halalas']==0 and r['status']=='open' for r in rows)
+        assert len({r['delivery_operational_date'] for r in rows})==1
+        branch = c.execute("SELECT * FROM branches WHERE id='enbishan-test-1'").fetchone()
+        settings = c.execute("SELECT settings FROM brands WHERE id='enbishan'").fetchone()['settings']
+        assert morning_delivery.active(branch, settings, clock) == (9 <= hour < 12)
+    for b in ('enbishan','kps'):
+        current = actor('manager', b).get('/api/session').json()['user']['delivery_context']
+        assert current['shift_id'] == next(r['id'] for r in rows if r['brand_id']==b)
