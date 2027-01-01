@@ -104,9 +104,9 @@ def reconcile():
                 with c.transaction():
                     for row in pair:
                         principal = multibrand.project(c, manager, row['brand_id'])
-                        if not principal or not auth.has_permission(principal, 'shifts_open'):
+                        scoped = morning.resolve(c, principal, shift_id=row['id']) if principal else None
+                        if not scoped or not auth.has_permission(scoped, 'shifts_open'):
                             raise db.error(403, 'MORNING_PAIR_SCOPE', 'صلاحية الشفت غير متاحة.')
-                        scoped = morning.resolve(c, principal, shift_id=row['id'])
                         ops.shift_access(c, scoped, row)
                     group(c, pair, next(s for s in pair if s['brand_id']=='kps'), uid)
                     drivers = c.execute("""SELECT s.* FROM shifts s WHERE kind='driver' AND status='open'
@@ -117,6 +117,7 @@ def reconcile():
                             continue
                         with c.transaction():
                             linked = complete_driver(c, root, root['user_id'])
-                            logging.info('Morning driver %s linked=%s', root['shift_no'], linked)
+                            logging.getLogger('uvicorn.error').info('Morning driver %s linked=%s', root['shift_no'], linked)
             except HTTPException as exc:
-                logging.warning('Morning link rolled back: %s', exc.status_code)
+                logging.warning('Morning link rolled back: %s %s', exc.status_code,
+                                exc.detail.get('code') if isinstance(exc.detail, dict) else 'scope')

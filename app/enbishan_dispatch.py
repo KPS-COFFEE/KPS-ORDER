@@ -141,10 +141,12 @@ def try_assign(c, oid):
                 principal = c.execute('SELECT * FROM users WHERE id=%s', (manager['user_id'],)).fetchone()
                 principal = multibrand.project(c, principal, 'enbishan')
                 from . import auth
-                if not principal or not auth.has_permission(principal, 'delivery_assign'):
+                if not principal:
+                    continue
+                principal = morning_manager_context.resolve(c, principal, shift_id=manager['id'])
+                if not auth.has_permission(principal, 'delivery_assign'):
                     continue
                 morning_delivery.authorize_order(c, principal, order)
-                principal = morning_manager_context.resolve(c, principal, shift_id=manager['id'])
                 result = operations.assign_in_transaction(c, principal, oid,
                     operations.Assignment(driver_shift_id=shift['id'], accept_order=False))
                 db.audit(c, principal['id'], 'dispatch.morning_auto_assigned', 'order', oid,

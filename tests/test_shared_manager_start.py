@@ -67,6 +67,17 @@ def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
     with db.tx() as c:
         c.execute("UPDATE users SET branch_ids=%s, invitation_status='active' WHERE id='dual-driver'",
                   (db.json([k]),))
+        # Limited general account with independently approved morning capabilities.
+        from app import auth, morning_manager_context
+        restricted = c.execute("UPDATE users SET permission_denials=%s WHERE id='dual-manager' RETURNING *",
+                               (db.json(['delivery_assign','shifts_open']),)).fetchone()
+        from app import multibrand
+        for r in rows:
+            projected = multibrand.project(c, restricted, r['brand_id'])
+            scoped = morning_manager_context.resolve(c, projected, shift_id=r['id'])
+            for permission in ('delivery_assign','shifts_open'):
+                assert not auth.has_permission(projected, permission)
+                assert auth.has_permission(scoped, permission)
         # Reproduce the old client starting on a single manager ledger.
         parent = next(r for r in rows if r['brand_id']==brand)
         actor_row = c.execute("SELECT * FROM users WHERE id='dual-driver'").fetchone()
@@ -74,7 +85,8 @@ def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
         principal = multibrand.project(c, actor_row, brand)
         first = operations.open_shift_in_tx(c, principal, operations.ShiftOpen(
             kind='driver', manager_shift_id=parent['id'], vehicle_inspection=inspection()))['shift']
-        assert morning_workday.complete_driver(c, first, 'dual-driver')
+    morning_workday.reconcile()
+    with db.tx() as c:
         assert not morning_workday.complete_driver(c, first, 'dual-driver')
         drivers = c.execute("SELECT * FROM shifts WHERE user_id='dual-driver'").fetchall()
         assert len(drivers)==2
@@ -140,3 +152,14 @@ def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
             order = c.execute("SELECT * FROM orders WHERE id=%s", ('transfer-'+b,)).fetchone()
             morning_dispatch.require_driver_acceptance(c,order)
             assert order['morning_driver_accepted']
+
+
+def test_late_morning_ledger_needs_review_for_prior_orders():
+    from app.morning_dispatch import needs_manual_review
+    now = datetime(2027, 1, 1, 16, tzinfo=operations.RIYADH)
+    shift = dict(vehicle_log={'central_vehicle_shift_id':'anchor'}, opened_at=now)
+    order = dict(created_at=now.replace(hour=14))
+    assert needs_manual_review(shift, order)
+    assert not needs_manual_review(dict(shift, opened_at=now.replace(hour=15)), order)
+    assert not needs_manual_review(dict(shift, vehicle_log={}), order)
+    assert not needs_manual_review(shift, dict(created_at=now))
