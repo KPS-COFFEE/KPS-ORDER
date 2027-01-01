@@ -16,11 +16,16 @@ QUERY = """
 SELECT DISTINCT s.id shift_id, s.brand_id, s.shift_no,
        COALESCE(l.workday_id,'solo:'||s.id) wid,
        COALESCE(s.reporting_operational_date,s.delivery_operational_date) opday,
-       s.closed_at ended
+       s.status,COALESCE(s.closed_at,s.staffing_ended_at) ended
 FROM shifts s LEFT JOIN central_workday_legs l
 ON l.shift_id=s.id AND l.brand_id=s.brand_id
-WHERE s.kind='manager' AND s.status='closed' AND s.approved_by IS NOT NULL
-AND s.closed_at IS NOT NULL AND s.shift_no IS NOT NULL
+WHERE s.kind='manager' AND (
+ (s.status='closed' AND s.approved_by IS NOT NULL AND s.closed_at IS NOT NULL)
+ OR (s.status='submitted' AND s.staffing_ended_at IS NOT NULL AND l.workday_id IS NOT NULL
+ AND EXISTS (SELECT 1 FROM delivery_close_mail m WHERE m.brand_id=s.brand_id
+ AND m.shift_id=s.id AND m.state='accepted'
+ AND m.report_id='workday:'||l.workday_id||':'||s.brand_id)))
+ AND s.shift_no IS NOT NULL
 AND s.brand_id=%s AND COALESCE(s.reporting_operational_date,s.delivery_operational_date)=%s
 ORDER BY shift_id
 """
@@ -46,6 +51,18 @@ def parse(files, brand, day, sid):
         data[key] = {"fields":fields[3:], "rows":sorted(vals)}
     return data
 
+class RestrictedReport:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, sql, args):
+        # Pin projections to the fields used by the close report.
+        fields = "e.id,e.method,e.amount_halalas,e.created_at,e.order_id,e.shift_id"
+        for table, extra in (("effective_collections",""),("refunds",",e.record_kind,e.line_quantities")):
+            sql = sql.replace("SELECT e.* FROM "+table+" e ",
+                              "SELECT "+fields+extra+" FROM "+table+" e ")
+        return self.conn.execute(sql, args)
+
 def load_day(brand, day):
     import psycopg
     from psycopg.rows import dict_row
@@ -57,15 +74,17 @@ def load_day(brand, day):
         c.execute("SET LOCAL statement_timeout = '12s'")
         if c.execute("SHOW transaction_read_only").fetchone()["transaction_read_only"] != "on":
             raise ValueError("read-only required")
+        if c.execute("SELECT current_user AS u").fetchone()["u"] != "kps_delivery_reader39":
+            raise ValueError("unexpected role")
         for row in c.execute(QUERY,(brand,day)).fetchall():
             sid = str(row["shift_id"])
             if sid in seen:
                 raise ValueError("ambiguous workday")
             seen.add(sid)
             try:
-                docs = collect(c,row)
+                docs = collect(RestrictedReport(c),row)
                 data = parse(report_files(row["snapshot"],docs),brand,day.isoformat(),sid)
-                shifts.append(dict(id=sid,number=str(row["shift_no"]),workday=str(row["wid"]),
+                shifts.append(dict(id=sid,status=row["status"],number=str(row["shift_no"]),workday=str(row["wid"]),
                                    closed_at=row["ended"].isoformat(),tables=data))
             except (ValueError,KeyError,TypeError,csv.Error,StopIteration):
                 held.append(sid)
@@ -87,7 +106,7 @@ def delivery(brand:str,day:date,request:Request):
     if not shifts and not held:
         return Response(status_code=204,headers={"Cache-Control":"no-store"})
     doc = dict(schema=1,brand=brand,day=day.isoformat(),shifts=shifts,held=held,
-               scope="approved_closed_manager_shifts_only",amounts="halalas")
+               scope="documented_manager_closures",amounts="halalas")
     tag='"'+sha256(json.dumps(doc,sort_keys=True).encode()).hexdigest()+'"'
     headers={"ETag":tag,"Cache-Control":"private, no-store"}
     if request.headers.get("if-none-match")==tag:
