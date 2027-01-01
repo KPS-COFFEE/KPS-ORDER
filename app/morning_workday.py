@@ -81,6 +81,57 @@ def complete_driver(c, root, actor):
     return True
 
 
+def evening_branches(c, day, handover_id=None):
+    """Continue the physical duty under the recipient's current city and brand grants."""
+    from . import catalog, driver_shift_city
+    from .manager_handover_scope import live_principal
+    rows = c.execute("""SELECT d.*,h.id transfer_id,h.accepted_by receiver
+        FROM manager_handovers h JOIN shifts a ON a.id=h.from_shift_id
+        JOIN shifts m ON m.id=h.to_shift_id
+        JOIN shifts d ON d.manager_shift_id=m.id AND h.driver_shift_ids ? d.id
+        WHERE h.status='accepted' AND h.accepted_by=m.user_id AND m.status='open'
+        AND a.delivery_window_snapshot->>'period'='morning'
+        AND m.delivery_window_snapshot->>'period'='evening'
+        AND d.delivery_window_snapshot->>'period'='morning'
+        AND d.kind='driver' AND d.status='open' AND d.staffing_ended_at IS NULL
+        AND a.brand_id=m.brand_id AND d.brand_id=m.brand_id
+        AND d.delivery_operational_date=%s AND m.delivery_operational_date=d.delivery_operational_date
+        AND d.branch_ids=h.branch_ids AND (%s::text IS NULL OR h.id=%s)
+        ORDER BY d.id FOR UPDATE OF d,m""", (day,handover_id,handover_id)).fetchall()
+    for d in rows:
+        manager = ops.lock_shift(c, d['manager_shift_id'])
+        driver = live_principal(c, d)
+        recipient = live_principal(c, manager)
+        if (not driver or not recipient or not driver['active'] or not recipient['active'] or driver['role']!='driver'
+                or recipient['role']!='delivery_manager' or d.get('closure_authorization')
+                or not d['branch_ids'] or (d.get('vehicle_log') or {}).get('receipt_trial')):
+            continue
+        permitted = set(manager['branch_ids']) & set(driver['branch_ids']) & set(recipient['branch_ids'])
+        original = set(d['branch_ids'])
+        if not original < permitted:
+            continue
+        branches = c.execute("SELECT id,city,settings FROM branches WHERE brand_id=%s AND id=ANY(%s)",
+                             (d['brand_id'],sorted(permitted))).fetchall()
+        cities = {catalog.normalize_city(b['city'] or '') for b in branches if b['id'] in original}
+        if len(cities)!=1:
+            continue
+        city = next(iter(cities))
+        fixed = driver_shift_city.assigned(c,d['user_id'])
+        if not city or (fixed and catalog.normalize_city(fixed)!=city):
+            continue
+        extra = sorted(b['id'] for b in branches if b['id'] not in original
+                       and catalog.normalize_city(b['city'] or '')==city
+                       and b['settings'].get('active',True) is True
+                       and b['settings'].get('delivery_enabled') is True)
+        if not extra:
+            continue
+        bids = d['branch_ids'] + extra
+        c.execute('UPDATE shifts SET branch_ids=%s WHERE id=%s',(db.json(bids),d['id']))
+        db.audit(c,d['receiver'],'driver.evening_branch_scope','shift',d['id'],
+                 {'handover_id':d['transfer_id'],'before':d['branch_ids'],'after':bids,'financial_changes':False})
+        logging.getLogger('uvicorn.error').info('Evening driver %s branch count=%s',d['shift_no'],len(bids))
+
+
 def reconcile():
     """Upgrade only current, still-open simultaneous starts. Never touch closed duties."""
     if not central_operations.enabled():
@@ -88,6 +139,7 @@ def reconcile():
     with db.tx() as c:
         days.lock_lanes(c)
         today = service_hours.delivery_operational_date()
+        evening_branches(c, today)
         rows = c.execute("""SELECT s.* FROM shifts s WHERE kind='manager' AND status='open'
             AND delivery_operational_date=%s AND delivery_window_snapshot->>'period'='morning'
             AND brand_id IN ('kps','enbishan') ORDER BY id FOR UPDATE""", (today,)).fetchall()
