@@ -1,4 +1,4 @@
-"""Bind existing morning manager ledgers only at confirmed physical close."""
+"""Confirm one physical close for grouped or legacy morning manager ledgers."""
 from fastapi import APIRouter, Depends, Request
 from pydantic import Field, StrictBool
 from . import auth, db, multibrand, operations as ops, central_workdays as days
@@ -115,7 +115,7 @@ def finish(sid:str, body:Confirmation, request:Request, user=Depends(auth.curren
             if not any(s['id']==sid and s['status']=='closing' for _,s in legs):
                 raise db.error(409,'MORNING_START_CLOSE','ابدأ الإقفال أولًا.')
             if any(s['status'] not in ('open','closing') or s.get('staffing_ended_at')
-                   or s.get('manager_admission_ended_at') or days.association(c,s['id']) for _,s in legs):
+                   or s.get('manager_admission_ended_at') for _,s in legs):
                 raise db.error(409,'VAULT_SHIFT_STATE','تغيرت حالة المناوبة. حدّث الصفحة.')
             current = inspect_bags(c,legs,user)
             if body.revision != current['revision']:
@@ -124,12 +124,20 @@ def finish(sid:str, body:Confirmation, request:Request, user=Depends(auth.curren
                 guard_shift_completion(c,s)
                 guard(c,s['id'])
             anchor = next(s['id'] for _,s in legs if s['brand_id']=='kps')
-            day = {'id':ops.uid(),'anchor_shift_id':anchor,'user_id':user['id'],'kind':'manager'}
-            c.execute("INSERT INTO central_workdays(id,user_id,kind,anchor_shift_id,created_by) VALUES(%s,%s,'manager',%s,%s)",
-                      (day['id'],user['id'],anchor,user['id']))
-            for _,s in legs:
-                c.execute('INSERT INTO central_workday_legs(workday_id,brand_id,shift_id) VALUES(%s,%s,%s)',
-                          (day['id'],s['brand_id'],s['id']))
+            day = days.association(c,anchor)
+            if day:
+                if (day['user_id'] != user['id'] or day['kind'] != 'manager'
+                        or any((days.association(c,s['id']) or {}).get('id') != day['id'] for _,s in legs)):
+                    deny()
+            else:
+                if any(days.association(c,s['id']) for _,s in legs):
+                    deny()
+                day = {'id':ops.uid(),'anchor_shift_id':anchor,'user_id':user['id'],'kind':'manager'}
+                c.execute("INSERT INTO central_workdays(id,user_id,kind,anchor_shift_id,created_by) VALUES(%s,%s,'manager',%s,%s)",
+                          (day['id'],user['id'],anchor,user['id']))
+                for _,s in legs:
+                    c.execute('INSERT INTO central_workday_legs(workday_id,brand_id,shift_id) VALUES(%s,%s,%s)',
+                              (day['id'],s['brand_id'],s['id']))
             return record_vault(c,user,day,legs,VaultClose(confirmed=True,note=body.note))
         return db.idempotent(c,user['id'],request.headers.get('Idempotency-Key',''),
                              'morning.vault:'+body.revision,body.model_dump(),perform)

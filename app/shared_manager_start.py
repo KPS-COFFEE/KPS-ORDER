@@ -49,6 +49,8 @@ def start(c, user):
             legs[brand] = existing
     if not legs['kps']['delivery_operational_date'] or legs['kps']['delivery_operational_date'] != legs['enbishan']['delivery_operational_date']:
         raise db.error(409, 'MORNING_PAIR_DATE', 'تختلف أيام التشغيل. راجع المناوبة السابقة.')
+    from .morning_workday import group
+    group(c, list(legs.values()), legs['kps'], user['id'])
     return {'shift': legs[user['brand_id']], 'shared_morning': True}
 
 

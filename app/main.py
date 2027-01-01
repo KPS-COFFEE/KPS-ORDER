@@ -40,6 +40,13 @@ async def lifespan(app):
         if app.state.database_configured:
             # A bad configured migration/database blocks startup; no storage substitute is created.
             db.migrate()
+            if os.getenv('APP_ENV') == 'production':
+                from .morning_workday import reconcile
+                try:
+                    await asyncio.to_thread(reconcile)
+                except Exception:
+                    import logging as morning_log
+                    morning_log.exception('Morning reconciliation rolled back')
             from .central_activation_preflight import run as central_preflight
             evidence = await asyncio.to_thread(central_preflight, enabled=os.getenv('KPS_CENTRAL_ACTIVATION_PREFLIGHT') == 'true')
             if evidence is not None:
