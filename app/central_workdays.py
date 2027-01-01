@@ -219,6 +219,11 @@ def open_workday(body: ops.ShiftOpen, request: Request, user=Depends(auth.curren
         # joining a standalone morning manager. Resolve that period from the
         # locked server record and retain the canonical single-brand contract.
         manager = ops.lock_shift(c, body.manager_shift_id) if body.kind == 'driver' and body.manager_shift_id else None
+        if (manager and manager['kind'] == 'manager' and manager['status']=='open'
+                and (manager.get('delivery_window_snapshot') or {}).get('period') == 'morning'
+                and association(c, manager['id']) and body.delivery_period == 'morning'):
+            # The canonical writer inherits the period from the locked manager.
+            body = body.model_copy(update={'delivery_period': None})
         if (manager and manager['kind'] == 'manager'
                 and manager['status']=='open'
                 and not association(c, manager['id'])):

@@ -577,8 +577,13 @@ def open_shift(body:ShiftOpen,request:Request,user=Depends(auth.current_user)):
     if user['role']=='driver' and body.branch_ids and set(body.branch_ids)!=set(user.get('branch_ids',[])):
         fail(403,'فروع السائق يحددها مدير التوصيل؛ لا يمكن تغيير نطاق الشفت')
     with db.tx() as c:
+        from . import central_workdays, central_operations
+        if body.kind=='driver' and central_operations.enabled() and body.manager_shift_id and c.execute(
+                "SELECT 1 FROM shifts WHERE id=%s AND delivery_window_snapshot->>'period'='morning'",
+                (body.manager_shift_id,)).fetchone():
+            central_workdays.lock_lanes(c)
         if context and context.get('bootstrap'):
-            from . import shared_manager_start, central_workdays
+            from . import shared_manager_start
             if shared_manager_start.eligible(c, user):
                 central_workdays.lock_lanes(c)
                 return mutate(c, user, request, 'shift.open', body.model_dump(),
@@ -586,7 +591,12 @@ def open_shift(body:ShiftOpen,request:Request,user=Depends(auth.current_user)):
         if context and context.get('bootstrap') and c.execute("SELECT 1 FROM retained_carryovers WHERE user_id=%s AND to_shift_id IS NULL AND archived_test_at IS NULL LIMIT 1",(user['id'],)).fetchone():
             raise db.error(403,'MORNING_CARRYOVER_NOT_ALLOWED','راجع اعتماد العهدة السابقة قبل فتح مناوبة الصباح المحدودة.')
         def perform():
-            return open_shift_in_tx(c, user, body)
+            result = open_shift_in_tx(c, user, body)
+            if body.kind == 'driver':
+                from .morning_workday import complete_driver
+                if complete_driver(c, result['shift'], user['id']):
+                    central_workdays.annotate(c, [result['shift']])
+            return result
         return mutate(c,user,request,'shift.open',body.model_dump(),perform)
 
 def shift_opened_bounds(opened_from, opened_to):
@@ -716,7 +726,7 @@ def shifts(user=Depends(auth.current_user), order_id: str | None = None, task_id
                 eligible.append(row)
             rows=eligible
         from .central_workdays import annotate
-        annotate(c, rows)
+        annotate(c, [r for r in rows if not context or r['kind'] != 'manager'])
         shift_order_counts.attach(c,rows,user)
         from .manager_admission import stored_day
         current_day = service_hours.delivery_operational_date()
@@ -834,7 +844,8 @@ def shift_detail(sid:str,user=Depends(auth.current_user)):
     with db.tx() as c:
         s=c.execute('SELECT * FROM shifts WHERE id=%s',(sid,)).fetchone(); shift_access(c,user,s,capability='shifts_view',historical_closure=True)
         from .central_workdays import annotate
-        annotate(c,[s])
+        if not user.get('_morning_manager_context') or s['kind'] != 'manager':
+            annotate(c,[s])
         task_rows=c.execute('SELECT t.*,o.order_no,o.snapshot,o.test_void,o.total_halalas,o.preparation_status,o.payment_status FROM effective_driver_tasks t JOIN orders o ON o.id=t.order_id WHERE shift_id=%s ORDER BY t.created_at',(sid,)).fetchall()
         if user['role']=='driver':
             task_rows=[task for task in task_rows if task['status'] not in TERMINAL]
@@ -905,7 +916,19 @@ def request_close_in_tx(c, user, sid):
 @router.post('/shifts/{sid}/closing')
 def request_close(sid:str,request:Request,user=Depends(auth.current_user)):
     with db.tx() as c:
+        if user.get('_morning_manager_context'):
+            from . import central_workdays as days
+            days.lock_lanes(c)
         def perform():
+            if ((user.get('_morning_manager_context') or {}).get('shift_id') == sid
+                    and days.association(c, sid)):
+                from .morning_manager_vault import pair
+                legs = pair(c, user, sid, lock=True)
+                day = days.association(c, sid)
+                if any((days.association(c,s['id']) or {}).get('id') != day['id'] for _,s in legs):
+                    fail(409, 'تغير ارتباط شفتات الصباح.')
+                with days.action():
+                    return {s['id']:request_close_in_tx(c,p,s['id']) for p,s in legs}[sid]
             return request_close_in_tx(c, user, sid)
         return mutate(c,user,request,'shift.closing:'+sid,{},perform)
 
@@ -1114,7 +1137,7 @@ def _eligible_driver_shift(c, s, order, *, observational):
                     raise db.error(409,'MORNING_EMPLOYEE_INACTIVE','اعتماد حساب السائق أو مدير الصباح غير ساري.')
                 if s['branch_ids'] != [order['branch_id']] or manager['branch_ids'] != [order['branch_id']]:
                     raise db.error(403,'MORNING_DRIVER_BRANCH_SCOPE','مناوبات الصباح الحالية محصورة بفرع 2 فقط.')
-                load=c.execute("SELECT count(*) n FROM driver_tasks WHERE shift_id=%s AND status NOT IN ('delivered','cancelled','transferred','reassigned') AND (%s::text IS NULL OR order_id<>%s)", (s['id'],order.get('id'),order.get('id'))).fetchone()['n']
+                load=c.execute("SELECT count(*) n FROM driver_tasks WHERE driver_id=%s AND status NOT IN ('delivered','cancelled','transferred','reassigned') AND (%s::text IS NULL OR order_id<>%s)", (s['user_id'],order.get('id'),order.get('id'))).fetchone()['n']
                 if load>=morning_dispatch.CAPACITY:
                     raise db.error(409,'MORNING_DRIVER_CAPACITY','وصل السائق لسعة مهام الصباح الحالية.')
     return manager
@@ -2279,6 +2302,21 @@ def driver_roster(user=Depends(auth.current_user)):
                        "FROM users u LEFT JOIN LATERAL (SELECT s.* FROM shifts s WHERE s.user_id=u.id AND s.brand_id=u.brand_id "
                        "AND s.kind='driver' AND s.status<>'closed'" + staffing_filter + " ORDER BY s.opened_at DESC,s.id DESC LIMIT 1) s ON true "
                        "WHERE u.brand_id=%s AND u.role='driver' ORDER BY u.display_name,u.id",(user['brand_id'],)).fetchall()
+        if multibrand.enabled():
+            # Include the current brand's morning leg for a driver whose
+            # home account belongs to the other brand. No membership, no row.
+            rows += c.execute("""
+                SELECT u.id,u.display_name,s.branch_ids,u.active,u.email,u.phone,u.invitation_status,
+                       s.id shift_id,s.status shift_status,s.available shift_available,s.manager_shift_id,
+                       (SELECT count(*) FROM driver_tasks t WHERE t.driver_id=u.id AND t.shift_id=s.id
+                        AND t.status NOT IN ('delivered','cancelled','transferred','reassigned')) active_tasks
+                FROM shifts s JOIN users u ON u.id=s.user_id
+                JOIN staff_brand_memberships m ON m.user_id=u.id AND m.brand_id=s.brand_id AND m.active
+                JOIN brands b ON b.id=s.brand_id AND b.active
+                WHERE s.brand_id=%s AND s.brand_id<>u.brand_id AND s.kind='driver'
+                  AND s.status='open' AND s.delivery_window_snapshot->>'period'='morning'
+                  AND u.active AND u.role='driver' AND s.branch_ids <@ m.branch_ids
+                  AND s.staffing_ended_at IS NULL""", (user['brand_id'],)).fetchall()
         from .driver_readiness import ReadinessObservation
         observation = ReadinessObservation(c)
         visible=[]

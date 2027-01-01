@@ -145,6 +145,9 @@ def try_assign(c, oid):
                 shift = operations.lock_shift(c, row['id'])
                 manager = operations.eligible_driver_shift(c, shift, order)
                 principal = c.execute('SELECT * FROM users WHERE id=%s', (manager['user_id'],)).fetchone()
+                from . import auth
+                if not principal or not auth.has_permission(principal, 'delivery_assign'):
+                    continue
                 morning_delivery.authorize_order(c, principal, order)
                 result = operations.assign_in_transaction(c, principal, oid,
                     operations.Assignment(driver_shift_id=shift['id'], accept_order=False))

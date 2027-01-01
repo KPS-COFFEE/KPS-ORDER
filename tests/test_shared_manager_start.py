@@ -41,6 +41,8 @@ def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
         assert len(rows)==2 and {r['brand_id'] for r in rows}=={'kps','enbishan'}
         assert all(r['opening_halalas']==0 and r['status']=='open' for r in rows)
         assert len({r['delivery_operational_date'] for r in rows})==1
+        from app import central_workdays as days
+        assert len({days.association(c,r['id'])['id'] for r in rows}) == 1
         branch = c.execute("SELECT * FROM branches WHERE id='enbishan-test-1'").fetchone()
         settings = c.execute("SELECT settings FROM brands WHERE id='enbishan'").fetchone()['settings']
         assert morning_delivery.active(branch, settings, clock) == (9 <= hour < 12)
@@ -56,3 +58,33 @@ def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
     for b in ('enbishan','kps'):
         current = actor('manager', b).get('/api/session').json()['user']['delivery_context']
         assert current['shift_id'] == next(r['id'] for r in rows if r['brand_id']==b)
+
+    from test_central_workdays import inspection
+    from app import morning_workday
+    client.headers.pop('X-Delivery-Period', None)
+    with db.tx() as c:
+        c.execute("UPDATE users SET branch_ids=%s, invitation_status='active' WHERE id='dual-driver'",
+                  (db.json([k]),))
+        # Reproduce the old client starting on a single manager ledger.
+        parent = next(r for r in rows if r['brand_id']==brand)
+        actor_row = c.execute("SELECT * FROM users WHERE id='dual-driver'").fetchone()
+        from app import multibrand
+        principal = multibrand.project(c, actor_row, brand)
+        first = operations.open_shift_in_tx(c, principal, operations.ShiftOpen(
+            kind='driver', manager_shift_id=parent['id'], vehicle_inspection=inspection()))['shift']
+        assert morning_workday.complete_driver(c, first, 'dual-driver')
+        assert not morning_workday.complete_driver(c, first, 'dual-driver')
+        drivers = c.execute("SELECT * FROM shifts WHERE user_id='dual-driver'").fetchall()
+        assert len(drivers)==2
+        assert {d['manager_shift_id'] for d in drivers} == {r['id'] for r in rows}
+        assert all(days.association(c,d['id'])['anchor_shift_id']==first['id'] for d in drivers)
+        assert all(d['opening_halalas']==0 and d['status']=='open' for d in drivers)
+        assert sum(bool(d['vehicle_log'].get('start')) for d in drivers)==1
+    for b in ('kps','enbishan'):
+        session = actor('manager', b)
+        session.headers['X-Delivery-Period'] = 'morning'
+        roster = session.get('/api/operations/drivers').json()['drivers']
+        matches = [r for r in roster if r['id']=='dual-driver']
+        assert len(matches)==1
+        assert matches[0]['manager_shift_id']==next(r['id'] for r in rows if r['brand_id']==b)
+        assert matches[0]['live_status']=='available'
