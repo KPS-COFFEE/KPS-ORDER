@@ -94,26 +94,49 @@ def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
     # Seed an already-open receiving duty independently of evening opening hours.
     from test_central_handovers import parents
     with db.tx() as c:
+        c.execute("""INSERT INTO users(id,display_name,role,brand_id,branch_ids,invitation_status)
+                     VALUES ('dual-relief','Evening','delivery_manager','kps',%s,'active')""", (db.json([k]),))
+        c.execute("""INSERT INTO staff_brand_memberships(user_id,brand_id,branch_ids,granted_by)
+                     VALUES ('dual-relief','enbishan',%s,'dual-owner')""", (db.json(['enbishan-test-1']),))
         for r in rows:
             c.execute("""INSERT INTO shifts(id,kind,user_id,brand_id,branch_ids,opening_halalas,
                          delivery_operational_date,delivery_window_snapshot)
-                         VALUES (%s,'manager','dual-owner',%s,%s,0,%s,%s)""",
+                         VALUES (%s,'manager','dual-relief',%s,%s,0,%s,%s)""",
                       ('relief-'+r['brand_id'],r['brand_id'],db.json(r['branch_ids']),
                        r['delivery_operational_date'],db.json({'period':'evening'})))
         c.execute("""INSERT INTO central_workdays(id,user_id,kind,anchor_shift_id,created_by)
-                     VALUES ('relief','dual-owner','manager','relief-kps','dual-owner')""")
+                     VALUES ('relief','dual-relief','manager','relief-kps','dual-relief')""")
         for b in ('kps','enbishan'):
             c.execute("INSERT INTO central_workday_legs(workday_id,brand_id,shift_id) VALUES ('relief',%s,%s)",
                       (b,'relief-'+b))
+        # The branch must still see genuine driver acceptance after the transfer.
+        for d in drivers:
+            b = d['brand_id']
+            snap = dict(delivery_period='morning',delivery_workflow='branch_fulfillment',
+                        enbishan_morning_auto=(b=='enbishan'),manager_shift_id=d['manager_shift_id'],items=[])
+            c.execute("""INSERT INTO orders(id,brand_id,branch_id,customer_id,service,preparation_status,
+                         delivery_status,payment_method,subtotal_halalas,delivery_fee_halalas,total_halalas,snapshot,customer)
+                         VALUES (%s,%s,%s,%s,'delivery','accepted','accepted','cash',1000,0,1000,%s,'{}')""",
+                      ('transfer-'+b,b,d['branch_ids'][0],'dual-'+b+'-customer',db.json(snap)))
+            c.execute("""INSERT INTO driver_tasks(id,order_id,driver_id,shift_id,status,assigned_by,accepted_at)
+                         VALUES (%s,%s,'dual-driver',%s,'accepted','dual-manager',now())""",
+                      ('task-'+b,'transfer-'+b,d['id']))
+            db.event(c,'transfer-'+b,'dual-driver','task.accepted',{'task_id':'task-'+b})
         before = c.execute("SELECT * FROM custody_events ORDER BY id").fetchall()
     pending = post('manager','/api/shifts/'+parent['id']+'/handover-manager',
                    dict(reason='Morning to evening',target_manager_shift_id='relief-'+brand),brand)
     assert pending['status']=='pending' and pending['cash_transferred'] is False
     assert parents()=={r['brand_id']:r['id'] for r in rows}
     client.headers.pop('X-Delivery-Period', None)
-    accepted = post('owner','/api/central-operations/manager-handovers/'+pending['handover_id']+'/accept',{})
+    accepted = post('relief','/api/central-operations/manager-handovers/'+pending['handover_id']+'/accept',{})
     assert accepted['status']=='accepted' and not accepted['cash_transferred']
     assert parents()=={b:'relief-'+b for b in ('kps','enbishan')}
     with db.tx() as c:
         assert c.execute("SELECT * FROM custody_events ORDER BY id").fetchall()==before
         assert all(operations.lock_shift(c, d['id'])['status']=='open' for d in drivers)
+
+        from app import morning_dispatch
+        for b in ('kps','enbishan'):
+            order = c.execute("SELECT * FROM orders WHERE id=%s", ('transfer-'+b,)).fetchone()
+            morning_dispatch.require_driver_acceptance(c,order)
+            assert order['morning_driver_accepted']

@@ -50,10 +50,20 @@ def enrich(c, rows):
                     "AND b.branch_no=1 AND replace(b.city,' ','')='حفرالباطن' "
                     "AND s.brand_id='enbishan' AND s.kind='driver' AND s.status='open' AND s.branch_ids=jsonb_build_array(o.branch_id) "
                     "AND s.delivery_window_snapshot->>'period'='morning' AND m.brand_id='enbishan' AND m.kind='manager' "
-                    "AND m.status='open' AND m.branch_ids=jsonb_build_array(o.branch_id) AND m.delivery_window_snapshot->>'period'='morning' "
+                    "AND m.status='open' AND m.branch_ids ? o.branch_id "
                     "AND d.active AND d.invitation_status='active' AND d.role='driver' "
                     "AND u.active AND u.invitation_status='active' AND u.role='delivery_manager' "
-                    "AND m.id=o.snapshot->>'manager_shift_id' AND u.id=ANY(%s) ORDER BY t.created_at,t.id",
+                    "AND ((m.branch_ids=jsonb_build_array(o.branch_id) "
+                    "AND m.delivery_window_snapshot->>'period'='morning' "
+                    "AND m.id=o.snapshot->>'manager_shift_id' AND u.id=ANY(%s)) "
+                    "OR (m.delivery_window_snapshot->>'period'='evening' AND EXISTS ("
+                    "SELECT 1 FROM manager_handovers h JOIN shifts prev ON prev.id=h.from_shift_id "
+                    "WHERE h.to_shift_id=m.id AND h.status='accepted' AND h.accepted_by=u.id "
+                    "AND h.driver_shift_ids ? s.id AND h.branch_ids ? o.branch_id "
+                    "AND h.operational_snapshot->'order_ids' ? o.id "
+                    "AND prev.brand_id=m.brand_id AND prev.delivery_window_snapshot->>'period'='morning' "
+                    "AND prev.id=o.snapshot->>'manager_shift_id'))) "
+                    "ORDER BY t.created_at,t.id",
                     (list(selected),approved)).fetchall()
     for task in tasks:
         row=selected[task['order_id']]
