@@ -151,8 +151,19 @@ def test_simple_driver_end_then_manager_receipt_and_final_result(live_app,chromi
         _capture(page,'TEST_ONLY_manager_driver_closure_'+str(delegated)+'_remote_'+str(remote))
         if delegated:
             _owner_login(ctx,live_app,owner);page.reload()
-            expect(page.locator('#operational-alerts')).to_contain_text('تقفيلات باستثناء',timeout=15000)
+            # The manager is still on duty. Keep the delegated report in the
+            # archive without presenting it as an overdue accounting action.
+            alerts=page.locator('#operational-alerts')
+            expect(alerts).to_contain_text('الإشعارات',timeout=15000)
+            expect(alerts).not_to_contain_text('تقفيلات باستثناء')
+            expect(alerts.locator('[data-page=reports]')).to_have_count(0)
             page.locator('#navigation [data-page=reports]').click()
+            panel=page.locator('.owner-exception-work')
+            expect(panel).to_contain_text('لا يوجد إجراء عليك أو تأخر من المحاسبة')
+            panel.locator('summary').click()
+            expect(panel).to_contain_text('بانتظار إنهاء شفت المدير')
+            expect(panel).to_contain_text('إقفال بالنيابة')
+            page.locator('.owner-notifications summary').click()
             expect(page.locator('.owner-notifications')).to_contain_text('مقفل باستثناء من مدير التوصيل')
         assert not errors
     finally:ctx.close()
