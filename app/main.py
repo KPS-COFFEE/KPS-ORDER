@@ -388,3 +388,6 @@ app.include_router(delivery_review.router)
 from . import enbishan_reconcile
 app.include_router(enbishan_reconcile.router)
 
+
+from . import handover_record
+app.include_router(handover_record.router)
