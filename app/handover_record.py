@@ -84,6 +84,10 @@ def batch(c, user):
                 and o['branch_id'] in s['branch_ids'] and o['branch_id'] in d['branch_ids'],
                 key+' تغير المبلغ أو حالة الطلب أو الفرع.')
         require(scope.accepted_order(c,a,o,shift_id=m['id']), key+' خارج التحويل المقبول.')
+        require(c.execute("""SELECT 1 FROM manager_handovers WHERE to_shift_id=%s
+            AND status='accepted' AND driver_shift_ids ? %s AND branch_ids ? %s
+            AND operational_snapshot->'order_ids' ? %s""",
+            (m['id'],s['id'],o['branch_id'],o['id'])).fetchone(), key+' خارج شفت السائق المحول.')
         guard(c,o,driver_id=d['id'])
         require(not has_recorded_collection(c,o) and not balance(c,o)
                 and effective_claim(c,o)==amount and not c.execute(
