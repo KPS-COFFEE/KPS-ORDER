@@ -104,6 +104,15 @@ def _pending(c, order, reason):
     return {'status': 'manager_required', 'reason': reason}
 
 
+def needs_manual_review(shift, order):
+    # A ledger joined after the morning cutoff must not send older orders
+    # back onto the road. Keep them visible for manual reconciliation.
+    from . import service_hours
+    return bool((shift.get('vehicle_log') or {}).get('central_vehicle_shift_id')
+                and order['created_at'] < shift['opened_at']
+                and service_hours.local_time(shift['opened_at']).hour >= 16)
+
+
 def try_assign(c, oid):
     """Caller must enter the canonical brand lane before taking any order lock."""
     from . import operations
@@ -153,6 +162,8 @@ def try_assign(c, oid):
             # candidate. No partial task/assignment can survive that rejection.
             with c.transaction():
                 shift = operations.lock_shift(c, row['id'])
+                if shift and needs_manual_review(shift, order):
+                    continue
                 manager = operations.eligible_driver_shift(c, shift, order)
                 principal = c.execute('SELECT * FROM users WHERE id=%s', (manager['user_id'],)).fetchone()
                 from . import auth, morning_manager_context, multibrand

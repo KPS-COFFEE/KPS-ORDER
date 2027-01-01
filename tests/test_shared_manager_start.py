@@ -152,3 +152,14 @@ def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
             order = c.execute("SELECT * FROM orders WHERE id=%s", ('transfer-'+b,)).fetchone()
             morning_dispatch.require_driver_acceptance(c,order)
             assert order['morning_driver_accepted']
+
+
+def test_late_morning_ledger_needs_review_for_prior_orders():
+    from app.morning_dispatch import needs_manual_review
+    now = datetime(2027, 1, 1, 16, tzinfo=operations.RIYADH)
+    shift = dict(vehicle_log={'central_vehicle_shift_id':'anchor'}, opened_at=now)
+    order = dict(created_at=now.replace(hour=14))
+    assert needs_manual_review(shift, order)
+    assert not needs_manual_review(dict(shift, opened_at=now.replace(hour=15)), order)
+    assert not needs_manual_review(dict(shift, vehicle_log={}), order)
+    assert not needs_manual_review(shift, dict(created_at=now))
