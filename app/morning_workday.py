@@ -83,6 +83,8 @@ def complete_driver(c, root, actor):
 
 def evening_branches(c, day, handover_id=None):
     """Continue the physical duty under the recipient's current city and brand grants."""
+    if not central_operations.enabled():
+        return
     from . import catalog, driver_shift_city
     from .manager_handover_scope import live_principal
     rows = c.execute("""SELECT d.*,h.id transfer_id,h.accepted_by receiver
@@ -93,7 +95,7 @@ def evening_branches(c, day, handover_id=None):
         AND a.delivery_window_snapshot->>'period'='morning'
         AND m.delivery_window_snapshot->>'period'='evening'
         AND d.delivery_window_snapshot->>'period'='morning'
-        AND d.kind='driver' AND d.status='open' AND d.staffing_ended_at IS NULL
+        AND d.kind='driver' AND d.status='open' AND (to_jsonb(d)->>'staffing_ended_at') IS NULL
         AND a.brand_id=m.brand_id AND d.brand_id=m.brand_id
         AND d.delivery_operational_date=%s AND m.delivery_operational_date=d.delivery_operational_date
         AND d.branch_ids=h.branch_ids AND (%s::text IS NULL OR h.id=%s)
