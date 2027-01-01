@@ -177,7 +177,18 @@ def test_delegated_closure_notifies_owner_and_preserves_receipt_gate(ops,counted
     assert len(notices)==1 and notices[0]['title']=='مقفل باستثناء من مدير التوصيل'
     assert notices[0]['closure_exception']['delegated'] is True
     assert notices[0]['approved_by_name']=='manager'
-    assert len(actor('owner').get('/api/operations/alerts').json()['closure_exceptions'])==1
+    # A delegated close remains auditable, but an open manager shift is not
+    # an overdue accounting task. Reading the archive must not mark it read.
+    resp=actor('owner').get('/api/operations/alerts')
+    assert resp.status_code==200,resp.text
+    assert resp.json()['closure_exceptions']==[]
+    work=actor('owner').get('/api/report-notifications/exception-work')
+    assert work.status_code==200,work.text
+    item,=work.json()['items']
+    assert item['report_id']==r['report_id'] and item['delegated']
+    assert item['status']=='manager' and not item['active'] and item['original_position']==1
+    assert actor('owner').get('/api/report-notifications').json()['unread_count']==1
+    assert actor('other').get('/api/report-notifications/exception-work').json()['items']==[]
     assert actor('other').get('/api/report-notifications').json()['notifications']==[]
     with db.tx() as c:
         assert c.execute('SELECT count(*) n FROM closure_reports WHERE shift_id=%s',(driver,)).fetchone()['n']==1

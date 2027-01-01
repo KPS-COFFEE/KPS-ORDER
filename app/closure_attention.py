@@ -67,7 +67,7 @@ def build(c, user):
     rows=c.execute("""SELECT n.id AS notice_id,n.read_at,r.id,r.brand_id,r.branch_ids,r.user_id,
         r.shift_id,s.shift_no,s.manager_shift_id,s.scheduled_end_at,s.delivery_window_snapshot,
         s.closed_at shift_closed_at,m.shift_no AS manager_no,
-        (m.status='closed' OR m.staffing_ended_at IS NOT NULL) AS released,
+        (m.status='closed' OR to_jsonb(m)->>'staffing_ended_at' IS NOT NULL) AS released,
         mu.display_name manager_name,u.display_name driver_name,
         coalesce(m.reporting_operational_date,s.reporting_operational_date,s.delivery_operational_date,
             (s.opened_at AT TIME ZONE 'Asia/Riyadh'-interval '4 hours')::date) AS day,
