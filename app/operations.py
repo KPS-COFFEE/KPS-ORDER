@@ -2232,6 +2232,11 @@ def manager_handover_in_tx(c,user,sid,body):
 def manager_handover(sid:str,body:ManagerHandover,request:Request,user=Depends(auth.current_user)):
     shift_roles(user,'shifts_handover','owner','delivery_manager')
     with db.tx() as c:
+        if user.get('_morning_manager_context'):
+            from . import central_workdays as days, central_handovers
+            days.lock_lanes(c)
+            if days.association(c, sid):
+                return central_handovers.morning_request(c, sid, body, request, user)
         def perform():
             return manager_handover_in_tx(c,user,sid,body)
         return mutate(c,user,request,'manager.handover:'+sid,body.model_dump(),perform)

@@ -53,6 +53,8 @@ def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
         en = next(r['id'] for r in rows if r['brand_id']=='enbishan')
         assert second_window(c, 'enbishan-test-1', clock.replace(hour=12)) is None
         assert second_window(c, 'enbishan-test-1', clock.replace(hour=13)) == en
+        assert second_window(c, 'enbishan-test-1', clock.replace(hour=15, minute=0)) == en
+        assert second_window(c, 'enbishan-test-1', clock.replace(hour=15, minute=59, second=59)) == en
         assert second_window(c, 'enbishan-test-1', clock.replace(hour=16)) is None
         assert second_window(c, 'enbishan-test-2', clock.replace(hour=13)) is None
     for b in ('enbishan','kps'):
@@ -88,3 +90,30 @@ def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
         assert len(matches)==1
         assert matches[0]['manager_shift_id']==next(r['id'] for r in rows if r['brand_id']==b)
         assert matches[0]['live_status']=='available'
+
+    # Seed an already-open receiving duty independently of evening opening hours.
+    from test_central_handovers import parents
+    with db.tx() as c:
+        for r in rows:
+            c.execute("""INSERT INTO shifts(id,kind,user_id,brand_id,branch_ids,opening_halalas,
+                         delivery_operational_date,delivery_window_snapshot)
+                         VALUES (%s,'manager','dual-owner',%s,%s,0,%s,%s)""",
+                      ('relief-'+r['brand_id'],r['brand_id'],db.json(r['branch_ids']),
+                       r['delivery_operational_date'],db.json({'period':'evening'})))
+        c.execute("""INSERT INTO central_workdays(id,user_id,kind,anchor_shift_id,created_by)
+                     VALUES ('relief','dual-owner','manager','relief-kps','dual-owner')""")
+        for b in ('kps','enbishan'):
+            c.execute("INSERT INTO central_workday_legs(workday_id,brand_id,shift_id) VALUES ('relief',%s,%s)",
+                      (b,'relief-'+b))
+        before = c.execute("SELECT * FROM custody_events ORDER BY id").fetchall()
+    pending = post('manager','/api/shifts/'+parent['id']+'/handover-manager',
+                   dict(reason='Morning to evening',target_manager_shift_id='relief-'+brand),brand)
+    assert pending['status']=='pending' and pending['cash_transferred'] is False
+    assert parents()=={r['brand_id']:r['id'] for r in rows}
+    client.headers.pop('X-Delivery-Period', None)
+    accepted = post('owner','/api/central-operations/manager-handovers/'+pending['handover_id']+'/accept',{})
+    assert accepted['status']=='accepted' and not accepted['cash_transferred']
+    assert parents()=={b:'relief-'+b for b in ('kps','enbishan')}
+    with db.tx() as c:
+        assert c.execute("SELECT * FROM custody_events ORDER BY id").fetchall()==before
+        assert all(operations.lock_shift(c, d['id'])['status']=='open' for d in drivers)

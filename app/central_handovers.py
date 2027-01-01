@@ -99,30 +99,66 @@ def request_handover(sid: str, body: ops.ManagerHandover, request: Request, user
     ops.shift_roles(user, 'shifts_handover', 'owner', 'delivery_manager')
     with db.tx() as c:
         days.lock_lanes(c)
-        source_day, sources = workday(c, sid)
-        target_day, targets = workday(c, body.target_manager_shift_id)
-        if source_day['id'] == target_day['id'] or source_day['user_id'] == target_day['user_id'] or not set(sources) <= set(targets):
-            integrity()
-        for brand, shift in sources.items():
-            ops.shift_access(c, principal(c, user, shift), shift, capability='shifts_handover')
-        def perform():
-            children(c, sources)
-            hid = ops.uid()
-            c.execute('INSERT INTO central_manager_handovers(id,from_workday_id,to_workday_id,created_by) VALUES(%s,%s,%s,%s)',
-                      (hid, source_day['id'], target_day['id'], user['id']))
-            with days.action():
-                for brand, shift in sources.items():
-                    result = ops.manager_handover_in_tx(c, principal(c, user, shift), shift['id'],
-                        body.model_copy(update={'target_manager_shift_id': targets[brand]['id']}))
-                    c.execute('INSERT INTO central_manager_handover_legs(handover_group_id,brand_id,handover_id) VALUES(%s,%s,%s)',
-                              (hid, brand, result['handover_id']))
-            db.audit(c, user['id'], 'central.manager.handover.request', 'central_manager_handover', hid,
-                     {'from_workday_id':source_day['id'], 'to_workday_id':target_day['id']})
-            return ops.safe(load(c, hid, user)[0])
-        result = db.idempotent(c, user['id'], request.headers.get('Idempotency-Key',''),
-                              'central.manager.handover:'+source_day['id'], body.model_dump(), perform)
-        load(c, result['handover_id'], user)  # Grants are mandatory even for replay.
-        return result
+        return request_locked(c, sid, body, request, user)
+
+
+def morning_request(c, sid, body, request, user):
+    """Translate only the caller's own paired morning duty to a single proposal."""
+    from . import morning_manager_context as morning
+    if (morning.enabled(user) or {}).get('shift_id') != sid:
+        unavailable()
+    actor = c.execute("SELECT * FROM users WHERE id=%s AND active AND role='delivery_manager' "
+                      "AND invitation_status='active' FOR SHARE", (user['id'],)).fetchone()
+    if not actor:
+        unavailable()
+    days.require_enabled(actor, 'shifts_handover', existing_sid=sid)
+    source_day, sources = workday(c, sid)
+    _, targets = workday(c, body.target_manager_shift_id)
+    if (source_day['user_id'] != actor['id'] or set(sources) != {'kps','enbishan'}
+            or set(targets) != set(sources)
+            or sources[user['brand_id']]['id'] != sid
+            or targets[user['brand_id']]['id'] != body.target_manager_shift_id):
+        unavailable()
+    from .manager_handover_scope import authorized
+    for brand, source in sources.items():
+        target = targets[brand]
+        scoped = morning.resolve(c, principal(c, actor, source), shift_id=source['id'])
+        ops.shift_access(c, scoped, source)
+        if ((target.get('delivery_window_snapshot') or {}).get('period') == 'morning'
+                or target.get('manager_admission_ended_at') or target.get('staffing_ended_at')
+                or not authorized(c, target, source['branch_ids'])):
+            unavailable()
+    result = request_locked(c, sid, body, request, actor)
+    return {key:result[key] for key in ('handover_id','status','cash_transferred',
+                                        'cash_handover_requires_separate_confirmation')}
+
+
+def request_locked(c, sid, body, request, user):
+    """Both operations lanes must already be held by the authorized caller."""
+    source_day, sources = workday(c, sid)
+    target_day, targets = workday(c, body.target_manager_shift_id)
+    if source_day['id'] == target_day['id'] or source_day['user_id'] == target_day['user_id'] or not set(sources) <= set(targets):
+        integrity()
+    for brand, shift in sources.items():
+        ops.shift_access(c, principal(c, user, shift), shift, capability='shifts_handover')
+    def perform():
+        children(c, sources)
+        hid = ops.uid()
+        c.execute('INSERT INTO central_manager_handovers(id,from_workday_id,to_workday_id,created_by) VALUES(%s,%s,%s,%s)',
+                  (hid, source_day['id'], target_day['id'], user['id']))
+        with days.action():
+            for brand, shift in sources.items():
+                result = ops.manager_handover_in_tx(c, principal(c, user, shift), shift['id'],
+                    body.model_copy(update={'target_manager_shift_id': targets[brand]['id']}))
+                c.execute('INSERT INTO central_manager_handover_legs(handover_group_id,brand_id,handover_id) VALUES(%s,%s,%s)',
+                          (hid, brand, result['handover_id']))
+        db.audit(c, user['id'], 'central.manager.handover.request', 'central_manager_handover', hid,
+                 {'from_workday_id':source_day['id'], 'to_workday_id':target_day['id']})
+        return ops.safe(load(c, hid, user)[0])
+    result = db.idempotent(c, user['id'], request.headers.get('Idempotency-Key',''),
+                          'central.manager.handover:'+source_day['id'], body.model_dump(), perform)
+    load(c, result['handover_id'], user)  # Grants are mandatory even for replay.
+    return result
 
 
 @router.get('/manager-handovers')
