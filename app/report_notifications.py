@@ -116,3 +116,12 @@ async def poll_loop():
             import logging
             logging.getLogger('kps_order').warning('report_worker_retry_pending')
         await asyncio.sleep(20)
+
+
+@router.get('/exception-work')
+def exception_work(user=Depends(auth.current_user)):
+    roles(user,'owner')
+    from .closure_attention import queue
+    with db.tx() as c:
+        c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+        return safe({'items':queue(c,user,fresh=True)})
