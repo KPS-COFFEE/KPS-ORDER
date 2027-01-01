@@ -232,6 +232,8 @@ def test_driver_issue_language_reasons_conflict_and_followup(chromium_browser, t
         }
         assert write['path'] == '/api/order-interventions/orders/TEST-issue'
         dialog.locator('[data-close]').click()
+        # The close event removes the previous form asynchronously.
+        expect(dialog).to_have_count(0)
         page.evaluate("""async()=>{
             qaData.available_create_kinds=[];
             qaData.requests=[{id:'TEST-request',requested_by_name:'Driver',created_at:'2026-11-19T12:00:00Z',
