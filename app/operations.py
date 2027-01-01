@@ -2295,28 +2295,28 @@ def driver_roster(user=Depends(auth.current_user)):
         if multibrand.enabled():
             from .aggregate_driver_closure import staffing_pending_sql
             staffing_filter = ' AND ' + staffing_pending_sql('s')
-        rows=c.execute("SELECT u.id,u.display_name,u.branch_ids,u.active,u.email,u.phone,u.invitation_status,"
+        # One latest duty per driver, retaining off-duty home staff. Only
+        # active morning legs can add a member from another home brand.
+        membership = ""
+        scope = "u.brand_id=target.brand_id"
+        branches = "u.branch_ids"
+        if multibrand.enabled():
+            membership = (" LEFT JOIN staff_brand_memberships m ON m.user_id=u.id "
+                          "AND m.brand_id=target.brand_id AND m.active ")
+            scope = """(u.brand_id=target.brand_id OR
+                        (u.active AND s.status='open' AND s.delivery_window_snapshot->>'period'='morning'
+                         AND s.branch_ids <@ m.branch_ids
+                         AND EXISTS (SELECT 1 FROM brands b WHERE b.id=target.brand_id AND b.active)))"""
+            branches = "CASE WHEN u.brand_id=target.brand_id THEN u.branch_ids ELSE s.branch_ids END"
+        rows=c.execute("WITH target AS (SELECT %s::text AS brand_id) "
+                       "SELECT u.id,u.display_name," + branches + " AS branch_ids,u.active,u.email,u.phone,u.invitation_status,"
                        "s.id shift_id,s.status shift_status,s.available shift_available,s.manager_shift_id,"
                        "(SELECT count(*) FROM driver_tasks t WHERE t.driver_id=u.id AND t.shift_id=s.id "
                        "AND t.status NOT IN ('delivered','cancelled','transferred','reassigned')) active_tasks "
-                       "FROM users u LEFT JOIN LATERAL (SELECT s.* FROM shifts s WHERE s.user_id=u.id AND s.brand_id=u.brand_id "
+                       "FROM users u CROSS JOIN target " + membership +
+                       "LEFT JOIN LATERAL (SELECT s.* FROM shifts s WHERE s.user_id=u.id AND s.brand_id=target.brand_id "
                        "AND s.kind='driver' AND s.status<>'closed'" + staffing_filter + " ORDER BY s.opened_at DESC,s.id DESC LIMIT 1) s ON true "
-                       "WHERE u.brand_id=%s AND u.role='driver' ORDER BY u.display_name,u.id",(user['brand_id'],)).fetchall()
-        if multibrand.enabled():
-            # Include the current brand's morning leg for a driver whose
-            # home account belongs to the other brand. No membership, no row.
-            rows += c.execute("""
-                SELECT u.id,u.display_name,s.branch_ids,u.active,u.email,u.phone,u.invitation_status,
-                       s.id shift_id,s.status shift_status,s.available shift_available,s.manager_shift_id,
-                       (SELECT count(*) FROM driver_tasks t WHERE t.driver_id=u.id AND t.shift_id=s.id
-                        AND t.status NOT IN ('delivered','cancelled','transferred','reassigned')) active_tasks
-                FROM shifts s JOIN users u ON u.id=s.user_id
-                JOIN staff_brand_memberships m ON m.user_id=u.id AND m.brand_id=s.brand_id AND m.active
-                JOIN brands b ON b.id=s.brand_id AND b.active
-                WHERE s.brand_id=%s AND s.brand_id<>u.brand_id AND s.kind='driver'
-                  AND s.status='open' AND s.delivery_window_snapshot->>'period'='morning'
-                  AND u.active AND u.role='driver' AND s.branch_ids <@ m.branch_ids
-                  AND s.staffing_ended_at IS NULL""", (user['brand_id'],)).fetchall()
+                       "WHERE " + scope + " AND u.role='driver' ORDER BY u.display_name,u.id",(user['brand_id'],)).fetchall()
         from .driver_readiness import ReadinessObservation
         observation = ReadinessObservation(c)
         visible=[]

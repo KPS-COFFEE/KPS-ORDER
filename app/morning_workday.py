@@ -60,12 +60,24 @@ def complete_driver(c, root, actor):
         if not scoped or not set(s['branch_ids']) <= set(scoped['branch_ids']):
             return False
     peer = next(s for s in rows if s['brand_id'] != root['brand_id'])
+    if root.get('closure_authorization') or c.execute(
+            "SELECT 1 FROM manager_handovers WHERE status='pending' "
+            "AND (from_shift_id=ANY(%s) OR to_shift_id=ANY(%s))",
+            ([root['id'], *[s['id'] for s in rows]],)*2).fetchone():
+        return False
     principal = multibrand.project(c, driver, peer['brand_id'])
     body = ops.ShiftOpen(kind='driver', manager_shift_id=peer['id'], delivery_period='morning',
                          branch_ids=peer['branch_ids'])
     with days.action():
         other = ops.open_shift_in_tx(c, principal, body, vehicle_anchor=root['id'])['shift']
+    if other.get('scheduled_end_at') != root.get('scheduled_end_at'):
+        raise db.error(409, 'MORNING_DRIVER_CLOCK', 'تختلف نهاية دوام السائق بين الفرعين.')
     group(c, [root, other], root, actor)
+    days.authorized(c, driver, root['id'])
+    supervisor = c.execute('SELECT * FROM users WHERE id=%s AND active', (parent['user_id'],)).fetchone()
+    if not supervisor:
+        raise db.error(409, 'MORNING_DRIVER_MANAGER', 'راجع حالة مدير الصباح.')
+    days.authorized(c, supervisor, root['id'], manager=True)
     return True
 
 
