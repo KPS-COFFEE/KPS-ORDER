@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const collections = new Map([
-    ['/api/driver-work-hours/current',[]], ['/api/reports',['reports']], ['/api/report-notifications',['notifications']],
+    ['/api/driver-work-hours/current',[]], ['/api/reports',['reports']], ['/api/report-notifications',['notifications']], ['/api/report-notifications/exception-work',['items']],
     ['/api/custody',['transfers']], ['/api/printing/devices',['devices']],
     ['/api/printing/operational-devices',['devices']], ['/api/printing/jobs',['jobs']],
     ['/api/printing/migration-status',['branches']], ['/api/support-tickets',['tickets']],
@@ -177,7 +177,7 @@
       }
       let resource=null;
       const custom=[['/api/fleet/vehicles/','vehicle'],['/api/report-notifications/','notification'],['/api/fuel-exceptions/','fuel'],['/api/driver-breaks/','break'],['/api/dispatch/offers/','offer'],['/api/vehicle-maintenance/reports/','maintenance'],['/api/printing/jobs/','print_job'],['/api/support-tickets/','ticket'],['/api/driver-work-hours/','trip']].find(([prefix])=>url.pathname.startsWith(prefix));
-      const reservedResources=new Set(['current','report','options','policy','photos','daily','shifts','depart','next-destination']);
+      const reservedResources=new Set(['exception-work','current','report','options','policy','photos','daily','shifts','depart','next-destination']);
       if(custom){const identifier=url.pathname.slice(custom[0].length).split('/')[0];if(identifier&&!reservedResources.has(identifier))resource={kind:custom[1],id:decodeURIComponent(identifier)};}
       const extra=url.pathname.match(/^\/api\/(?:printing\/devices|reports|custody|identity\/staff)\/([^/]+)/);
       if(extra&&!reservedResources.has(extra[1])&&extra[1]!=='promotions')resource={kind:url.pathname.startsWith('/api/printing/')?'printer':url.pathname.startsWith('/api/reports/')?'report':url.pathname.startsWith('/api/custody/')?'custody':'staff',id:decodeURIComponent(extra[1])};
