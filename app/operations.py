@@ -1135,7 +1135,15 @@ def _eligible_driver_shift(c, s, order, *, observational):
             if branch and branch['branch_no']==(1 if enb_auto else 2) and ''.join(branch['city'].split())=='حفرالباطن':
                 if driver.get('invitation_status','active')!='active' or principal.get('invitation_status','active')!='active':
                     raise db.error(409,'MORNING_EMPLOYEE_INACTIVE','اعتماد حساب السائق أو مدير الصباح غير ساري.')
-                if s['branch_ids'] != [order['branch_id']] or manager['branch_ids'] != [order['branch_id']]:
+                # A receiving evening manager may cover more than one branch.
+                # Never widen the driver's own scope or admit an unrelated order.
+                narrow = [order['branch_id']]
+                if s['branch_ids'] != narrow or (manager['branch_ids'] != narrow and not (
+                        (manager.get('delivery_window_snapshot') or {}).get('period') == 'evening'
+                        and c.execute("SELECT 1 FROM manager_handovers h WHERE h.to_shift_id=%s "
+                                      "AND h.status='accepted' AND h.driver_shift_ids ? %s "
+                                      "AND h.branch_ids ? %s AND h.operational_snapshot->'order_ids' ? %s",
+                                      (manager['id'],s['id'],order['branch_id'],order.get('id'))).fetchone())):
                     raise db.error(403,'MORNING_DRIVER_BRANCH_SCOPE','مناوبات الصباح الحالية محصورة بفرع 2 فقط.')
                 load=c.execute("SELECT count(*) n FROM driver_tasks WHERE driver_id=%s AND status NOT IN ('delivered','cancelled','transferred','reassigned') AND (%s::text IS NULL OR order_id<>%s)", (s['user_id'],order.get('id'),order.get('id'))).fetchone()['n']
                 if load>=morning_dispatch.CAPACITY:

@@ -152,6 +152,16 @@ def test_shared_morning_start(central, monkeypatch, brand, hour, blocked):
             order = c.execute("SELECT * FROM orders WHERE id=%s", ('transfer-'+b,)).fetchone()
             morning_dispatch.require_driver_acceptance(c,order)
             assert order['morning_driver_accepted']
+        # The receiving KPS duty covers multiple branches, unlike the driver.
+        c.execute("UPDATE users SET branch_ids=%s WHERE id='dual-relief'", (db.json([k,'kps-branch-1']),))
+        c.execute("UPDATE shifts SET branch_ids=%s WHERE id='relief-kps'", (db.json([k,'kps-branch-1']),))
+        driver = next(d for d in drivers if d['brand_id']=='kps')
+        shift = operations.lock_shift(c,driver['id'])
+        received = c.execute("SELECT * FROM orders WHERE id='transfer-kps'").fetchone()
+        assert operations.eligible_driver_shift(c,shift,received)['id']=='relief-kps'
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException):
+            operations.eligible_driver_shift(c,shift,dict(received,id='not-received'))
 
 
 def test_late_morning_ledger_needs_review_for_prior_orders():
