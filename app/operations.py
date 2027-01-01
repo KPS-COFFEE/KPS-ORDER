@@ -1476,7 +1476,8 @@ def operational_alerts(user=Depends(auth.current_user)):
             printing=c.execute("SELECT p.id,p.order_id,p.status,p.branch_id,p.kind,p.created_at,p.reprint_reason,p.alert_resolution,o.order_no,o.snapshot->>'order_reference' AS order_reference,b.name AS branch_name,b.branch_no,d.label AS printer_label,d.printer_name FROM branch_print_jobs p LEFT JOIN orders o ON o.id=p.order_id AND o.brand_id=p.brand_id JOIN branches b ON b.id=p.branch_id AND b.brand_id=p.brand_id JOIN branch_print_devices d ON d.id=p.device_id AND d.brand_id=p.brand_id WHERE p.brand_id=%s AND (%s OR p.branch_id=ANY(%s)) AND coalesce(p.alert_resolution->>'action','') NOT IN ('confirmed','reprint') AND (p.alert_resolution->>'action'='escalated' OR p.status='uncertain' OR (p.status IN ('queued','claimed') AND (p.created_at<now()-interval '2 minutes' OR p.reprint_reason<>''))) ORDER BY p.created_at LIMIT 100",params).fetchall()
         exceptions=[]
         if user['role']=='owner':
-            exceptions=c.execute("SELECT n.id,n.report_id FROM report_notifications n JOIN closure_reports r ON r.id=n.report_id WHERE n.recipient_user_id=%s AND n.brand_id=%s AND n.read_at IS NULL AND r.snapshot->'shift'->'submission'->'closure_exception' IS NOT NULL ORDER BY n.created_at DESC LIMIT 50",(user['id'],user['brand_id'])).fetchall()
+            from .closure_attention import queue
+            exceptions=[{'id':x['id'],'report_id':x['report_id']} for x in queue(c,user) if x['active']]
         if user.get('_morning_manager_context'):
             from .morning_manager_context import order_allowed
             def visible(oid):return order_allowed(user,c.execute('SELECT * FROM orders WHERE id=%s',(oid,)).fetchone(),c)
