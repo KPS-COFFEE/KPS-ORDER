@@ -1,6 +1,6 @@
 """Owner-configured action/report mail, never a new source of staff authority.
 
-Only generic notices leave the application. Resource contents remain behind
+Ordinary notices are generic. The separate GM variance queue rechecks its own scope. Resource contents remain behind
 normal authenticated screens. Current routing/grants and unresolved state are
 rechecked before a queued mail can be sent.
 """
@@ -204,6 +204,9 @@ def resource_authorized(c,user,row):
 
 
 def authorized(c,mail):
+    from . import gm_variance
+    if (mail.get('dedupe_key') or '').startswith(gm_variance.PREFIX):
+        return gm_variance.authorized(c,mail)
     row=c.execute('SELECT n.*,p.recipient_email,p.enabled,p.revision,p.actions,p.conversations,p.shift_reports,'
                   'p.daily_reports,p.created_at subscription_created_at FROM manager_email_notifications n '
                   'JOIN manager_notification_subscriptions p ON p.id=n.subscription_id '
@@ -276,4 +279,9 @@ async def poll_loop():
     while True:
         try:await asyncio.to_thread(process_once)
         except Exception:logging.getLogger('kps_order').warning('manager_notification_retry_pending')
+        try:
+            from . import gm_variance
+            await asyncio.to_thread(gm_variance.process_once)
+        except Exception:
+            logging.getLogger('kps_order').warning('variance_mail_retry_pending')
         await asyncio.sleep(30)
