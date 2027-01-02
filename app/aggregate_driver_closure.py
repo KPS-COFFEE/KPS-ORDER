@@ -301,12 +301,12 @@ def release_prior_duty(sid:str, body:ManagerApproval, request:Request, user=Depe
             if not current.get('can_release_prior_duty') or current['declaration']['id']!=body.declaration_id:
                 raise db.error(409,'DUTY_RELEASE_STALE','تغيّرت حالة التقفيلة. حدّث الشاشة.')
             validate_operational(c,user,legs)
-            for _,s in legs:
-                c.execute("UPDATE shifts SET staffing_ended_at=now(), submission=submission||%s::jsonb WHERE id=%s",
-                          (db.json({'prior_duty_released':True}),s['id']))
             db.audit(c,user['id'],'shared_driver.prior_duty_released','central_workday',day['id'],
                      {'declaration_id':body.declaration_id,'shift_ids':[s['id'] for _,s in legs],
                       'receipt_pending':True,'money_posted':False})
+            for _,s in legs:
+                c.execute("UPDATE shifts SET staffing_ended_at=now(), submission=submission||%s::jsonb WHERE id=%s",
+                          (db.json({'prior_duty_released':True}),s['id']))
             return {'released':True}
         return db.idempotent(c,user['id'],request.headers.get('Idempotency-Key',''),
                              'shared_driver.release_prior:'+day['id'],body.model_dump(),perform)
