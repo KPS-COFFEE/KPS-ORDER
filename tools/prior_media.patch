@@ -1,0 +1,273 @@
+--- a/app/accounting_export.py
++++ b/app/accounting_export.py
+@@ -184,10 +184,10 @@
+     import arabic_reshaper
+     from bidi.algorithm import get_display
+-    from reportlab.pdfbase import pdfmetrics
+-    from reportlab.pdfbase.ttfonts import TTFont
+-    from reportlab.lib.pagesizes import A3,landscape
+-    from reportlab.lib.styles import ParagraphStyle
+-    from reportlab.platypus import SimpleDocTemplate,Paragraph,LongTable,TableStyle,Spacer,Flowable,PageBreak
+-    from reportlab.lib import colors
++    from .pdf_canvas import pdfmetrics
++    from .pdf_canvas import TTFont
++    from .pdf_canvas import A3,landscape
++    from .pdf_layout import ParagraphStyle
++    from .pdf_layout import SimpleDocTemplate,Paragraph,LongTable,TableStyle,Spacer,Flowable,PageBreak
++    from .pdf_canvas import colors
+     name='AccountingKufi'
+     if name not in pdfmetrics.getRegisteredFontNames():pdfmetrics.registerFont(TTFont(name,str(Path(__file__).resolve().parents[1]/'public/assets/fonts/NotoKufiArabic-Regular.ttf')))
+--- a/app/admin.py
++++ b/app/admin.py
+@@ -9,5 +9,5 @@
+ 
+ from fastapi import APIRouter, Depends, File, Header, Response, UploadFile
+-from PIL import Image, UnidentifiedImageError
++from .raster import transcode
+ from . import auth, db, catalog, email_delivery, service_hours, print_translations
+ 
+@@ -573,11 +573,6 @@
+         raise db.error(413,'IMAGE_SIZE_INVALID','الصورة يجب ألا تتجاوز 5 ميجابايت.')
+     try:
+-        with Image.open(io.BytesIO(contents)) as image:
+-            if image.format not in {'PNG','JPEG','WEBP'} or image.width>8000 or image.height>8000 or image.width*image.height>24_000_000:
+-                raise ValueError('unsupported image')
+-            image.load(); image.thumbnail((2400,1600))
+-            image=image.convert('RGB'); output=io.BytesIO(); image.save(output,format='JPEG',quality=88,optimize=True)
+-            processed=output.getvalue()
+-    except (UnidentifiedImageError,OSError,ValueError,Image.DecompressionBombError):
++        processed = transcode(contents, (2400, 1600), 88, limit=24_000_000, max_side=8000, rotate=False)
++    except (OSError, ValueError):
+         raise db.error(422,'IMAGE_TYPE_INVALID','ارفع صورة PNG أو JPEG أو WEBP سليمة.') from None
+     digest=hashlib.sha256(processed).hexdigest()
+--- a/app/chat.py
++++ b/app/chat.py
+@@ -5,5 +5,5 @@
+ import re
+ from typing import Literal
+-from PIL import Image, UnidentifiedImageError
++from .raster import transcode
+ from fastapi import APIRouter, Depends, Request, Response
+ from pydantic import BaseModel, Field, ConfigDict, model_validator
+@@ -245,8 +245,6 @@
+         data=base64.b64decode(body.data_base64,validate=True)
+         if not 0<len(data)<=5*1024*1024:fail(413,'الصورة أكبر من 5 ميغابايت')
+-        with Image.open(io.BytesIO(data)) as img:
+-            if img.format!=expected[body.content_type] or img.width*img.height>16000000:fail(422,'ملف الصورة غير صالح أو كبير')
+-            img.verify()
+-    except (ValueError,UnidentifiedImageError,Image.DecompressionBombError,OSError):fail(422,'ملف الصورة غير صالح')
++        transcode(data, (64,64), 80, expected=expected[body.content_type], limit=16_000_000)
++    except (ValueError,OSError):fail(422,'ملف الصورة غير صالح')
+     return data
+ 
+--- a/app/driver_hours_reports.py
++++ b/app/driver_hours_reports.py
+@@ -83,8 +83,8 @@
+ 
+ def make_pdf(report, lang='ar'):
+-    from reportlab.pdfgen import canvas
+-    from reportlab.pdfbase import pdfmetrics
+-    from reportlab.pdfbase.ttfonts import TTFont
+-    from reportlab.lib.pagesizes import A3, landscape
++    from .pdf_canvas import canvas
++    from .pdf_canvas import pdfmetrics
++    from .pdf_canvas import TTFont
++    from .pdf_canvas import A3, landscape
+     import arabic_reshaper
+     from bidi.algorithm import get_display
+--- a/app/evidence_images.py
++++ b/app/evidence_images.py
+@@ -5,59 +5,5 @@
+ import tempfile
+ 
+-from PIL import Image, ImageOps
+-
+-
+-def _still_webp_rgb(raw):
+-    """Use Pillow's bundled libwebp without its animation frame copies.
+-
+-    The public libwebp Into API writes bounded RGB output and ignores alpha,
+-    matching the existing evidence conversion. No separate system codec is
+-    loaded. Pillow's normal decoder remains responsible for animated files.
+-    """
+-    import ctypes
+-    from PIL import _webp
+-
+-    codec = ctypes.CDLL(_webp.__file__)
+-    get_info = codec.WebPGetInfo
+-    get_info.argtypes = [ctypes.c_void_p, ctypes.c_size_t,
+-                         ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
+-    get_info.restype = ctypes.c_int
+-    width, height = ctypes.c_int(), ctypes.c_int()
+-    if not get_info(raw, len(raw), ctypes.byref(width), ctypes.byref(height)):
+-        raise ValueError('Invalid WebP evidence')
+-    size = width.value, height.value
+-    if size[0] * size[1] > 16_000_000:
+-        raise ValueError('Invalid evidence image')
+-    info = {}
+-    offset = 12
+-    while offset + 8 <= len(raw):
+-        kind = raw[offset:offset + 4]
+-        length = int.from_bytes(raw[offset + 4:offset + 8], 'little')
+-        end = offset + 8 + length
+-        if end > len(raw):
+-            raise ValueError('Invalid WebP chunk')
+-        if kind == b'ANIM':
+-            return None  # Preserve Pillow's first-frame behavior for animations.
+-        if kind == b'EXIF':
+-            info['exif'] = raw[offset + 8:end]
+-        offset = end + (length % 2)
+-    decode = codec.WebPDecodeRGBInto
+-    decode.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p,
+-                       ctypes.c_size_t, ctypes.c_int]
+-    decode.restype = ctypes.c_void_p
+-    pixels = (ctypes.c_ubyte * (size[0] * size[1] * 3))()
+-    if not decode(raw, len(raw), pixels, len(pixels), size[0] * 3):
+-        raise ValueError('Invalid WebP evidence')
+-    image = Image.frombytes('RGB', size, pixels, 'raw', 'RGB', 0, 1)
+-    image.info.update(info)
+-    return image
+-
+-
+-def _jpeg(image):
+-    image.thumbnail((2000, 2000))
+-    ImageOps.exif_transpose(image, in_place=True)
+-    with io.BytesIO() as output:
+-        image.save(output, 'JPEG', quality=88)
+-        return output.getvalue()
++from .raster import transcode
+ 
+ 
+@@ -70,20 +16,3 @@
+     with os.fdopen(fd, 'rb') as lock:
+         fcntl.flock(lock, fcntl.LOCK_EX)
+-        if expected_format == 'WEBP':
+-            image = _still_webp_rgb(raw)
+-            if image is not None:
+-                with image:
+-                    return _jpeg(image)
+-        with Image.open(io.BytesIO(raw)) as source:
+-            if source.format != expected_format or source.width * source.height > 16_000_000:
+-                raise ValueError('Invalid evidence image')
+-            # RGB JPEG thumbnail can use draft decoding. Convert alpha/palette
+-            # images first: Pillow's alpha resize otherwise creates another
+-            # full-size premultiplied buffer. Release the original immediately.
+-            image = source
+-            if source.mode != 'RGB':
+-                with source.convert('RGB') as image:
+-                    source.close()
+-                    return _jpeg(image)
+-            else:
+-                return _jpeg(source)
++        return transcode(raw, (2000, 2000), 88, expected=expected_format, limit=16_000_000)
+--- a/app/image_previews.py
++++ b/app/image_previews.py
+@@ -5,5 +5,5 @@
+ from functools import lru_cache
+ from pathlib import Path
+-from PIL import Image, ImageOps
++from .raster import transcode
+ from fastapi import APIRouter
+ from fastapi.responses import Response, FileResponse
+@@ -15,10 +15,5 @@
+ @lru_cache(maxsize=8)
+ def thumbnail(contents:bytes)->bytes:
+-    with Image.open(io.BytesIO(contents)) as original:
+-        image=ImageOps.exif_transpose(original)
+-        image.thumbnail((720,720),Image.Resampling.LANCZOS)
+-        if image.mode not in ('RGB','RGBA'):image=image.convert('RGBA' if 'transparency' in image.info else 'RGB')
+-        output=io.BytesIO();image.save(output,format='WEBP',quality=90,method=4)
+-        return output.getvalue()
++    return transcode(contents, (720, 720), 90, webp=True)
+ 
+ def response(contents:bytes):
+--- a/app/invoice_profiles.py
++++ b/app/invoice_profiles.py
+@@ -15,5 +15,5 @@
+ from fastapi import APIRouter, Depends, Header
+ from pydantic import BaseModel, ConfigDict, Field, StrictBool
+-from reportlab.graphics.barcode.qrencoder import QRCode, QRErrorCorrectLevel
++import segno
+ 
+ from . import auth, db
+@@ -137,10 +137,6 @@
+     if len(text.encode('utf-8'))>1800:
+         raise ValueError('Receipt QR payload too large')
+-    qr = QRCode(None,QRErrorCorrectLevel.M)
+-    qr.addData(text); qr.make()
+-    size = qr.getModuleCount()
+-    # Four-module white quiet zone is carried in the matrix itself, in every renderer.
+-    blank = '0'*(size+8)
+-    return [blank]*4 + ['0000'+''.join('1' if qr.isDark(y,x) else '0' for x in range(size))+'0000' for y in range(size)] + [blank]*4
++    qr = segno.make_qr(text.encode("utf-8"), mode="byte", error="M", boost_error=False)
++    return ["".join(map(str, row)) for row in qr.matrix_iter(border=4)]
+ 
+ 
+--- a/app/operating_reports.py
++++ b/app/operating_reports.py
+@@ -343,9 +343,9 @@
+ def make_pdf(report, paper='A3'):
+     """Readable landscape report, paginating all evidence at a fixed font size."""
+-    from reportlab.pdfgen import canvas
+-    from reportlab.pdfbase import pdfmetrics
+-    from reportlab.pdfbase.ttfonts import TTFont
+-    from reportlab.lib.pagesizes import A4, A3, landscape
+-    from reportlab.lib import colors
++    from .pdf_canvas import canvas
++    from .pdf_canvas import pdfmetrics
++    from .pdf_canvas import TTFont
++    from .pdf_canvas import A4, A3, landscape
++    from .pdf_canvas import colors
+     import arabic_reshaper
+     from bidi.algorithm import get_display
+--- a/app/order_support.py
++++ b/app/order_support.py
+@@ -6,5 +6,4 @@
+ from datetime import datetime, timedelta
+ from typing import Literal
+-from PIL import Image, UnidentifiedImageError
+ from fastapi import APIRouter, Depends, Request, Response
+ from pydantic import BaseModel, ConfigDict, Field
+@@ -131,5 +130,5 @@
+         from .evidence_images import evidence_jpeg
+         data=evidence_jpeg(raw,{'image/jpeg':'JPEG','image/png':'PNG','image/webp':'WEBP'}[body.content_type])
+-    except (ValueError,OSError,UnidentifiedImageError,Image.DecompressionBombError):fail(422,'صورة غير صالحة')
++    except (ValueError,OSError):fail(422,'صورة غير صالحة')
+     digest=hashlib.sha256(data).hexdigest()
+     with db.tx() as c:
+--- a/app/reporting.py
++++ b/app/reporting.py
+@@ -370,7 +370,7 @@
+     from math import ceil
+     import re
+-    from reportlab.pdfgen import canvas
+-    from reportlab.pdfbase import pdfmetrics
+-    from reportlab.pdfbase.ttfonts import TTFont
++    from .pdf_canvas import canvas
++    from .pdf_canvas import pdfmetrics
++    from .pdf_canvas import TTFont
+     import arabic_reshaper
+     from bidi.algorithm import get_display
+@@ -983,10 +983,10 @@
+     """Readable A4 tables; repeat real headers and keep every row across pages."""
+     from pathlib import Path
+-    from reportlab.lib import colors
+-    from reportlab.lib.pagesizes import A4
+-    from reportlab.lib.styles import ParagraphStyle
+-    from reportlab.platypus import SimpleDocTemplate,Paragraph,Table,TableStyle,Spacer,KeepTogether,Flowable
+-    from reportlab.pdfbase import pdfmetrics
+-    from reportlab.pdfbase.ttfonts import TTFont
++    from .pdf_canvas import colors
++    from .pdf_canvas import A4
++    from .pdf_layout import ParagraphStyle
++    from .pdf_layout import SimpleDocTemplate,Table,TableStyle,Spacer,Flowable
++    from .pdf_canvas import pdfmetrics
++    from .pdf_canvas import TTFont
+     import arabic_reshaper
+     from bidi.algorithm import get_display
+@@ -994,5 +994,4 @@
+     for weight,name in [('Regular','KPSKufi400'),('SemiBold','KPSKufi600'),('Bold','KPSKufi700')]:
+         if name not in pdfmetrics.getRegisteredFontNames():pdfmetrics.registerFont(TTFont(name,str(font_root/('NotoKufiArabic-'+weight+'.ttf'))))
+-    pdfmetrics.registerFontFamily('KPSKufi400',normal='KPSKufi400',bold='KPSKufi700',italic='KPSKufi400',boldItalic='KPSKufi700')
+     normal=ParagraphStyle('KufiBody',fontName='KPSKufi400',fontSize=9 if view=='compact' else 11,leading=13 if view=='compact' else 19,alignment=2,wordWrap='RTL')
+     bold=ParagraphStyle('KufiHead',parent=normal,fontName='KPSKufi700',fontSize=9 if view=='compact' else 11,leading=13 if view=='compact' else 19)
