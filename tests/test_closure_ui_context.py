@@ -47,11 +47,12 @@ def test_cash_bag_reference_is_isolated_and_escaped_once():
 
 @pytest.mark.parametrize('has_receipt',[False,True])
 def test_remote_legacy_closure_requires_real_receipt_before_final_approval(has_receipt):
-    source=OPS[OPS.index('  async function sharedDriverClosure'):OPS.index('  async function managerEndDutyReport')]
+    source=OPS[OPS.index('  function receiptOutcome'):OPS.index('  function closureOutcome')]
+    source+=OPS[OPS.index('  async function sharedDriverClosure'):OPS.index('  async function managerEndDutyReport')]
     data={'shift':{'id':'shift','user_id':'driver','status':'submitted'},'declaration':{'id':'dec','cash_halalas':100,'card_halalas':200},'cash_bag':None,'receipt':{'id':'receipt','received_halalas':100} if has_receipt else None,'manager_approval_required':True,'manager_approval':None,'can_approve':True}
     script='''const state={user:{id:'manager',role:'delivery_manager'}};const tr=(a,e)=>e;const esc=String;const money=String;const driverOrderReviewControl=()=>'';const dataItem=(l,v)=>l+': '+v;const notice=String;const amountField=(l,n)=>`<input name="${n}">${l}`;const field=amountField;const check=amountField;const formEnd=l=>`<button>${l}</button>`;const bindSharedClosureDirty=()=>{};let html,submit,saved;const modal=(title,body,callback)=>{html=body;submit=callback;};const closeModal=()=>{};const loadPage=async()=>{};const mutation=async(path,body)=>saved={path,body};const api=async()=>('''+json.dumps(data)+');\n'+source+'''\n(async()=>{await sharedDriverClosure('shift');await submit(new Map([['confirmed',true],['received','1.00'],['reference','actual']]));console.log(JSON.stringify({html,saved}));})();'''
     # The physical receipt path parses amounts; approval posts no amount.
-    script="const cents=x=>Math.round(Number(x)*100);"+script
+    script="const $=()=>null;const cents=x=>Math.round(Number(x)*100);"+script
     result=json.loads(subprocess.run(['node','-e',script],capture_output=True,text=True,check=True).stdout)
     if has_receipt:
         assert 'Actual cash receipt is recorded' in result['html']
