@@ -725,6 +725,8 @@ def shifts(user=Depends(auth.current_user), order_id: str | None = None, task_id
                 if user['role']=='delivery_manager' and manager['user_id']!=user['id']:continue
                 eligible.append(row)
             rows=eligible
+        if user['role']=='driver':
+            rows=[r for r in rows if not r.get('driver_admission_release_id') or r.get('staffing_ended_at')]
         from .central_workdays import annotate
         annotate(c, [r for r in rows if not context or r['kind'] != 'manager'])
         shift_order_counts.attach(c,rows,user)

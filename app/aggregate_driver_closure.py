@@ -15,7 +15,7 @@ BASE='/central-operations/workdays/{sid}'
 
 def staffing_pending_sql(alias='shifts'):
     if alias not in {'shifts','s','driver','child'}:raise ValueError('Unknown shift alias')
-    return f"({alias}.staffing_ended_at IS NULL AND {alias}.manager_admission_ended_at IS NULL)"
+    return f"({alias}.staffing_ended_at IS NULL AND {alias}.manager_admission_ended_at IS NULL AND {alias}.driver_admission_release_id IS NULL)"
 
 
 def physical_finished(c,sid):
@@ -267,6 +267,7 @@ def rollover_eligible(user, legs, snapshot):
     expected = {(r['shift_id'], r['manager_shift_id']) for r in d['expected_snapshot']}
     return bool(legs) and expected == {(s['id'], s['manager_shift_id']) for _, s in legs} and all(
         s['kind'] == 'driver' and s['status'] == 'submitted' and not s.get('staffing_ended_at')
+        and not s.get('driver_admission_release_id')
         and (s.get('submission') or {}).get('shared_declaration_id') == d['id']
         and s['submission'].get('physical_state') == 'awaiting_receipt'
         for _, s in legs)
@@ -301,12 +302,15 @@ def release_prior_duty(sid:str, body:ManagerApproval, request:Request, user=Depe
             if not current.get('can_release_prior_duty') or current['declaration']['id']!=body.declaration_id:
                 raise db.error(409,'DUTY_RELEASE_STALE','تغيّرت حالة التقفيلة. حدّث الشاشة.')
             validate_operational(c,user,legs)
-            db.audit(c,user['id'],'shared_driver.prior_duty_released','central_workday',day['id'],
-                     {'declaration_id':body.declaration_id,'shift_ids':[s['id'] for _,s in legs],
-                      'receipt_pending':True,'money_posted':False})
+            event_id=db.new_id('audit_')
+            details={'declaration_id':body.declaration_id,'shift_ids':[s['id'] for _,s in legs],
+                     'receipt_pending':True,'money_posted':False}
+            c.execute("""INSERT INTO audit_events(id,actor_id,action,entity_type,entity_id,details)
+                         VALUES (%s,%s,'shared_driver.prior_duty_released','central_workday',%s,%s)""",
+                      (event_id,user['id'],day['id'],db.json(details)))
             for _,s in legs:
-                c.execute("UPDATE shifts SET staffing_ended_at=now(), submission=submission||%s::jsonb WHERE id=%s",
-                          (db.json({'prior_duty_released':True}),s['id']))
+                c.execute("UPDATE shifts SET driver_admission_release_id=%s WHERE id=%s",
+                          (event_id,s['id']))
             return {'released':True}
         return db.idempotent(c,user['id'],request.headers.get('Idempotency-Key',''),
                              'shared_driver.release_prior:'+day['id'],body.model_dump(),perform)
@@ -458,7 +462,7 @@ def return_declaration(sid:str,body:Return,request:Request,user=Depends(auth.cur
         workdays.lock_lanes(c);day,legs=authorize(c,user,sid,manager=True)
         if not auth.has_permission(user,'shifts_approve'):raise db.error(403,'SHARED_CLOSURE_FORBIDDEN','غير مخول لإرجاع التقفيلة.')
         def perform():
-            if any((s.get('submission') or {}).get('prior_duty_released') for _,s in legs):
+            if any(s.get('driver_admission_release_id') or (s.get('submission') or {}).get('prior_duty_released') for _,s in legs):
                 raise db.error(409,'DUTY_ALREADY_RELEASED','انتهى الدوام. يبقى أصل التقفيلة محفوظًا للاستلام.')
             declaration=latest(c,day['id'])
             if not declaration or declaration['id']!=body.declaration_id:raise db.error(409,'SHARED_DECLARATION_STALE','تغيرت التقفيلة.')
