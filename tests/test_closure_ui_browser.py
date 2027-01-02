@@ -44,10 +44,13 @@ def test_pending_branch_bag_or_received_legacy_closure_and_manager_final_approva
         page.evaluate('''()=>{window.state={user:{id:'manager',role:'delivery_manager'}};window.tr=(ar,en)=>en;window.esc=String;window.money=String;window.driverOrderReviewControl=()=>'';window.dataItem=(l,v)=>`<div>${l}: ${v}</div>`;window.notice=x=>`<p>${x}</p>`;window.check=(l,n)=>`<input name="${n}">${l}`;window.formEnd=l=>`<button>${l}</button>`;window.modal=(title,html,submit)=>{document.querySelector('main').innerHTML=html;window.submit=submit;};window.closeModal=()=>{};window.loadPage=async()=>{};window.mutation=async(path,body)=>window.saved={path,body};window.api=async()=>({shift:{user_id:'driver',status:'submitted'},declaration:{id:'dec',cash_halalas:100,card_halalas:200},cash_bag:{destination:'branch',reference:'bag',branch_name:'Qaisumah'},manager_approval_required:true,manager_approval:null,can_approve:true});}''')
         if not branch_bag:
             page.evaluate('''()=>{window.api=async()=>({shift:{user_id:'driver',status:'submitted'},declaration:{id:'dec',cash_halalas:100,card_halalas:200},cash_bag:null,receipt:{id:'receipt',received_halalas:100},manager_approval_required:true,manager_approval:null,can_approve:true});}''')
+        page.add_script_tag(content=function_source('  function receiptOutcome','  function closureOutcome'))
         page.add_script_tag(content=function_source('  async function sharedDriverClosure','  async function managerEndDutyReport'))
         page.evaluate('sharedDriverClosure("shift")')
         assert ('final delivery manager approval is required before duty ends' if branch_bag else 'Actual cash receipt is recorded') in page.locator('main').inner_text()
         assert page.locator('input[name=received]').count()==0
+        assert 'Incomplete reconciliation data' in page.locator('main').inner_text()
+        assert 'Balanced' not in page.locator('main').inner_text()
         assert 'physically received' not in page.locator('main').inner_text()
         page.evaluate('submit(new Map([["confirmed",true]]))')
         assert page.evaluate('saved.path').endswith('/physical-approval')
@@ -77,6 +80,7 @@ def test_counted_branch_bag_reaches_accounting_allocation_only_after_manager_app
           window.mutation=async(path,body)=>window.saved.push({path,body});
           window.api=async()=>({shift:{user_id:'driver',status:'submitted'},declaration:{id:'dec',cash_halalas:100,card_halalas:200},receipt:{id:'receipt',received_halalas:100},cash_bag:{destination:'branch',reference:'bag',branch_name:'Qaisumah',count_id:'count'},manager_approval_required:true,manager_approval:approved?{id:'approval'}:null,can_approve:false,can_allocate:true,legs:[{shift_id:'kps-shift',brand_id:'kps'},{shift_id:'enb-shift',brand_id:'enbishan'}]});
         }''',approved)
+        page.add_script_tag(content=function_source('  function receiptOutcome','  function closureOutcome'))
         page.add_script_tag(content=function_source('  async function sharedDriverClosure','  async function managerEndDutyReport'))
         page.evaluate('sharedDriverClosure("shift")')
         assert page.evaluate('saved')==[], 'Opening the correct workflow must not receive or allocate cash'
