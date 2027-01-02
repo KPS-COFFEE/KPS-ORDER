@@ -193,6 +193,8 @@ def view(c,user,day,legs):
         for key in ['expected_cash_halalas','expected_card_halalas','cash_difference_halalas','card_difference_halalas','receipt_difference_halalas','receipt_review_required','receipt_treatment','receipt_accounting_review','legs']:output.pop(key,None)
         if declaration:output['declaration']={k:v for k,v in declaration.items() if k not in {'expected_snapshot'}}
         output['allocation']=None
+    if user['role']=='owner':
+        output['can_release_prior_duty']=ended_vault_duty(c,user,legs,output)
     return ops.safe(output)
 
 
@@ -248,6 +250,66 @@ def detail(sid:str,user=Depends(auth.current_user)):
     with db.tx() as c:
         day,legs=authorize(c,user,sid,morning_permission='shifts_view')
         return view(c,user,day,legs)
+
+
+def rollover_eligible(user, legs, snapshot):
+    """Staffing only for a previous-day, balanced, sealed manager-vault declaration."""
+    d = snapshot.get('declaration')
+    bag = snapshot.get('cash_bag')
+    if (user['role'] != 'owner' or not d or not bag or
+            snapshot.get('receipt') or snapshot.get('allocation') or snapshot.get('returned') or
+            snapshot.get('staffing_finished') or snapshot.get('manager_approval_required') or
+            bag.get('destination') != 'manager_vault' or bag.get('count_id') or
+            d['retained_halalas'] or snapshot['cash_difference_halalas'] != 0 or
+            snapshot['card_difference_halalas'] != 0 or
+            any(r['permanent_float_halalas'] for r in d['expected_snapshot'])):
+        return False
+    expected = {(r['shift_id'], r['manager_shift_id']) for r in d['expected_snapshot']}
+    return bool(legs) and expected == {(s['id'], s['manager_shift_id']) for _, s in legs} and all(
+        s['kind'] == 'driver' and s['status'] == 'submitted' and not s.get('staffing_ended_at')
+        and (s.get('submission') or {}).get('shared_declaration_id') == d['id']
+        and s['submission'].get('physical_state') == 'awaiting_receipt'
+        for _, s in legs)
+
+
+def ended_vault_duty(c, user, legs, snapshot):
+    if not rollover_eligible(user, legs, snapshot):
+        return False
+    return all(c.execute("""
+        SELECT 1 FROM shifts child JOIN shifts parent ON parent.id=child.manager_shift_id
+        WHERE child.id=%s AND child.delivery_operational_date=DATE '2027-01-01'
+        AND EXISTS (SELECT 1 FROM central_workday_legs l JOIN shifts anchor ON anchor.id=l.shift_id
+                    WHERE l.workday_id=%s AND anchor.shift_no=2036 AND anchor.kind='driver')
+        AND parent.kind='manager' AND parent.status IN ('submitted','closed')
+        AND parent.staffing_ended_at IS NOT NULL
+        AND child.delivery_operational_date < ((now() AT TIME ZONE 'Asia/Riyadh')-interval '4 hours')::date
+        AND EXISTS (SELECT 1 FROM driver_cash_bags b WHERE b.declaration_id=%s
+                    AND b.destination='manager_vault')
+        """, (s['id'], snapshot['workday_id'], snapshot['declaration']['id'])).fetchone() for _, s in legs)
+
+
+@router.post(BASE+'/release-prior-duty')
+def release_prior_duty(sid:str, body:ManagerApproval, request:Request, user=Depends(auth.current_user)):
+    ops.roles(user,'owner')
+    if not body.confirmed or not accounting(user) or not auth.has_permission(user,'shifts_open'):
+        raise db.error(403,'DUTY_RELEASE_DENIED','يتطلب الإجراء تأكيد المالك المخول.')
+    with db.tx() as c:
+        workdays.lock_lanes(c)
+        day,legs=authorize(c,user,sid,manager=True)
+        def perform():
+            current=view(c,user,day,legs)
+            if not current.get('can_release_prior_duty') or current['declaration']['id']!=body.declaration_id:
+                raise db.error(409,'DUTY_RELEASE_STALE','تغيّرت حالة التقفيلة. حدّث الشاشة.')
+            validate_operational(c,user,legs)
+            for _,s in legs:
+                c.execute("UPDATE shifts SET staffing_ended_at=now(), submission=submission||%s::jsonb WHERE id=%s",
+                          (db.json({'prior_duty_released':True}),s['id']))
+            db.audit(c,user['id'],'shared_driver.prior_duty_released','central_workday',day['id'],
+                     {'declaration_id':body.declaration_id,'shift_ids':[s['id'] for _,s in legs],
+                      'receipt_pending':True,'money_posted':False})
+            return {'released':True}
+        return db.idempotent(c,user['id'],request.headers.get('Idempotency-Key',''),
+                             'shared_driver.release_prior:'+day['id'],body.model_dump(),perform)
 
 
 def validate_operational(c,user,legs):
@@ -352,7 +414,7 @@ def receive(sid:str,body:PhysicalReceipt,request:Request,user=Depends(auth.curre
                 if retained:
                     c.execute('INSERT INTO retained_carryovers(id,from_shift_id,user_id,amount_halalas,approved_by,reason) VALUES(%s,%s,%s,%s,%s,%s)',(ops.uid(),row['shift_id'],day['user_id'],retained,user['id'],'Actual retained cash declared once at shared receipt '+identifier))
                 if not manager_approval_required(c,legs) or manager_approval(c,legs,declaration):
-                    c.execute('UPDATE shifts SET staffing_ended_at=%s WHERE id=%s',(recorded,row['shift_id']))
+                    c.execute('UPDATE shifts SET staffing_ended_at=coalesce(staffing_ended_at,%s) WHERE id=%s',(recorded,row['shift_id']))
             db.audit(c,user['id'],'shared_driver.physical_received','central_workday',day['id'],{'declaration_id':declaration['id'],'receipt_id':identifier,'received_halalas':body.received_halalas,'reference':body.reference,'receipt_difference_halalas':body.received_halalas-(declaration['cash_halalas']-declaration['retained_halalas']),'responsible_role':'accounting','financial_state':'receipt_difference_review' if body.received_halalas!=declaration['cash_halalas']-declaration['retained_halalas'] else 'awaiting_accounting_allocation'})
             return {'receipt_id':identifier}
         value=db.idempotent(c,user['id'],request.headers.get('Idempotency-Key',''),'shared_driver.receipt:'+day['id'],body.model_dump(),perform)
@@ -396,6 +458,8 @@ def return_declaration(sid:str,body:Return,request:Request,user=Depends(auth.cur
         workdays.lock_lanes(c);day,legs=authorize(c,user,sid,manager=True)
         if not auth.has_permission(user,'shifts_approve'):raise db.error(403,'SHARED_CLOSURE_FORBIDDEN','غير مخول لإرجاع التقفيلة.')
         def perform():
+            if any((s.get('submission') or {}).get('prior_duty_released') for _,s in legs):
+                raise db.error(409,'DUTY_ALREADY_RELEASED','انتهى الدوام. يبقى أصل التقفيلة محفوظًا للاستلام.')
             declaration=latest(c,day['id'])
             if not declaration or declaration['id']!=body.declaration_id:raise db.error(409,'SHARED_DECLARATION_STALE','تغيرت التقفيلة.')
             if c.execute("SELECT 1 FROM driver_cash_bags WHERE declaration_id=%s AND destination='branch'",(declaration['id'],)).fetchone():raise db.error(409,'CASH_BAG_DECLARATION_IMMUTABLE','الكيس مسجل؛ صحح الفروقات بمعالجة محاسبية مرتبطة دون إعادة أصل التقفيلة.')

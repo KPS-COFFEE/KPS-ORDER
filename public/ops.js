@@ -2044,6 +2044,17 @@
       });bindSharedClosureDirty();return;
     }
     const message=x.manager_approval_required&&!x.manager_approval?tr('التقفيلة بانتظار اعتماد مدير التوصيل النهائي قبل إنهاء الدوام. الاستلام والمراجعة المحاسبية محفوظان بشكل مستقل.','Closure awaits final delivery manager approval before duty ends. Receipt and accounting review are preserved separately.'):x.allocation&&x.receipt_treatment&&x.receipt_accounting_review?.financially_complete?tr('سُوّي المبلغ المستحق بأدلة فعلية معتمدة، مع حفظ أصل الإقرار والاستلام.','The outstanding amount was settled by approved actual evidence; original declaration and receipt remain preserved.'):x.allocation&&x.receipt_treatment?tr('المراجعة معتمدة — مبلغ مستحق تحت المتابعة. انتهت الوردية تشغيليًا ولم يثبت سداد المبلغ المتبقي.','Review approved — outstanding amount under follow-up. Operational workday ended; the outstanding amount has not been proved paid.'):x.allocation?tr('أُسندت المبالغ محاسبيًا. المطابقة المالية والبنكية ضمن مسار المحاسبة.','Amounts were attributed by accounting. Financial and bank reconciliation remain in accounting.'):x.receipt&&!x.staffing_finished?tr('استلم المدير النقد. العهدة المحتفظ بها أقل من المعتمد؛ على المحاسبة إسناد العهدة الفعلية قبل فتح شفت جديد.','The manager received cash. Retained float is below the approved amount; accounting must attribute the actual retained float before a new shift can open.'):x.receipt?tr('انتهت الوردية تشغيليًا واستلم المدير النقد. التقفيلة لدى المحاسبة لإسناد المبالغ والمطابقة.','Workday ended operationally and manager received cash. Accounting owns attribution and reconciliation.'):submitted?tr('التقفيلة مرسلة؛ بانتظار استلام مدير التوصيل.','Closure submitted; awaiting delivery manager receipt.'):tr('ابدأ إنهاء الوردية ثم سجّل الكاش والشبكة مرة واحدة.','Start ending the workday, then enter cash and card once.');
+    if(state.user.role==='owner' && x.can_release_prior_duty && dec){
+      modal('تقفيلة السائق الموحدة',`<div class="stack">${driverOrderReviewControl(s,id)}${actual}${expected}${notice(message)}
+        <form class="stack"><strong>${esc(x.driver_name)} · ${esc(x.shift.delivery_operational_date)}</strong>
+        <p>ينتهي الدوام السابق فقط. يبقى الكيس بانتظار تأكيد المدير الأصلي دون إنشاء استلام أو تسوية.</p>
+        <label><input type="checkbox" required> راجعت تقفيلة اليوم السابق وأؤكد فصل الدوام عن الاستلام</label>
+        <div class="form-error"></div><button type="submit">إنهاء الدوام السابق فقط</button></form></div>`,async()=>{
+        await mutation('/api/central-operations/workdays/'+encodeURIComponent(id)+'/release-prior-duty',{declaration_id:dec.id,confirmed:true});
+        closeModal();await loadPage();setStatus('انتهى الدوام السابق. بقي الاستلام لدى المدير الأصلي.');
+      });
+      return;
+    }
     modal(tr('تقفيلة السائق الموحدة','Single driver closure'),`<div class="stack">${driverOrderReviewControl(s,id)}${actual}${expected}${notice(message)}${x.receipt_treatment&&state.user.role!=='driver'?`<button data-action="shared-financial-treatment" data-id="${esc(id)}">${esc(tr('متابعة المبلغ المستحق ومستنده','Follow outstanding amount and document'))}</button>`:''}${own&&s.status==='open'?`<button data-action="start-closing" data-id="${esc(id)}">${esc(tr('إنهاء الوردية','End workday'))}</button>`:''}</div>`);
   }
   async function managerEndDutyReport(s){
